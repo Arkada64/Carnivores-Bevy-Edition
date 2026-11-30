@@ -5,6 +5,32 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+## 30 November 2026
+
+**The hunt setup is the Carnivores 2 console now.** The old screen was three flat columns and a
+dossier; `MENU2.TGA` is a place that labels everything about a hunt, so the port takes its
+arrangement: three plates across the top — VIEW, ACCOUNT, INFO — the hunting-time switch, the
+Tranquilizer and Observer Mode switches, and four columns (Locations, Dinosaurs, Weapons,
+Equipment) over the Back and Hunt plates. It is laid out for 16:9 on the port's own painted
+planning table, and every column scrolls under the wheel, so all sixteen islands, the whole roster
+and the equipment fit without the console's four visible rows. Each column gets a scroll bar pinned
+to the frame (`IgnoreScroll`), and the pointer decides which one a wheel notch moves.
+
+The equipment is the originals' own: Camouflage, Cover scent and Double Ammo Load, described in the
+`MENU/TXT` sheets' words, with the console's icon for each (`EQUIP1`, `EQUIP3`, `EQUIP4` — the radar
+icon is left out until the port has an area map to go with it). The switches are wired into the hunt
+rather than painted on: a double load doubles the clip, camouflage divides the animals' sight range
+by the same 15% the console charges (cover scent takes 20% off the nose), the tranquilizer adds 25%
+and drops the animal where it stands instead of carting it off, Observer Mode issues no weapon and
+scores nothing, and the time switch opens the hunt's clock at 5:54, 9:30 or 21:30. The ACCOUNT plate
+folds the lot into one multiplier on every point the hunt pays (`Game.cpp`'s `score *= 1.25f` for the
+tranquilizer, `*= 0.85f` camouflage, `*= 0.80f` scent, `*= 0.70f` radar), so a tranquilizer plus
+camouflage reads x1.06 before the hunt starts.
+
+Verified from screenshots: the screen at 1280x720 with Night, tranquilizer, camouflage and double
+ammo chosen, the columns scrolled to the bottom of the island list, then a Night hunt reporting
+`hour 21.53 ammo 12 factor 1.062` from `world::setup`.
+
 **Abandoning a hunt no longer takes the game down.** Leaving a hunt for the main menu panicked with
 `Resource does not exist` on a compute-task-pool thread. `world::teardown` removed the `Herds`
 resource, and the menu it hands back to needs it twice over: `menu_scene::setup` takes

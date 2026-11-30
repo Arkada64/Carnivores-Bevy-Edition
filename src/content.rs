@@ -453,3 +453,96 @@ pub static WEAPONS: [Weapon; 7] = [
         blurb: "Ice Age's heavy sidearm. Quick to fire and hard-hitting at close range, but the further the target the less certain the hit.",
     },
 ];
+
+/// One accessory from the hunt setup's equipment column. The wording is the
+/// console's own (`MENU/TXT/CAMOFLAG.NFO`, `SCENT.NFO`, `DOUBLE.NFO`), and the
+/// score multipliers are the ones `Game.cpp` applies when it pays out a kill:
+/// `if (RadarMode) score *= 0.70f; if (ScentMode) score *= 0.80f; if
+/// (CamoMode) score *= 0.85f;`.
+pub struct Equipment {
+    pub name: &'static str,
+    /// The line the console puts above the description.
+    pub kind: &'static str,
+    pub blurb: &'static str,
+    /// Multiplier on every point the hunt pays out.
+    pub score: f32,
+    /// The cost of packing it, as the console's column prints it.
+    pub note: &'static str,
+}
+
+pub static EQUIPMENT: [Equipment; 3] = [
+    Equipment {
+        name: "Camouflage",
+        kind: "Accessory : Camouflage",
+        blurb: "This special suit decreases the dinosaur's ability to detect you through sight. Use of the Camouflage deducts 15% from your total points acquired during that hunt.",
+        score: 0.85,
+        note: "-15%",
+    },
+    Equipment {
+        name: "Cover scent",
+        kind: "Accessory : Cover scent",
+        blurb: "This item allows you to mask your scent from all dinosaurs, reducing the likelihood of you being spotted. Use of the Cover Scent deducts 20% from your total points acquired during that hunt.",
+        score: 0.80,
+        note: "-20%",
+    },
+    Equipment {
+        name: "Double Ammo Load",
+        kind: "Accessory : Double Ammo Load",
+        blurb: "It doubles the amount of ammunition for every weapon during the hunting session.",
+        score: 1.0,
+        note: "x2 AMMO",
+    },
+];
+
+/// Where each accessory sits in [`EQUIPMENT`], for the systems that read it.
+pub const CAMOUFLAGE: usize = 0;
+pub const COVER_SCENT: usize = 1;
+pub const DOUBLE_AMMO: usize = 2;
+
+/// The tranquilizer is not an accessory slot in the console — it has its own
+/// switch beside Observer Mode — but it is described the same way
+/// (`MENU/TXT/TRANQ.NFO`) and it pays a quarter more, not less.
+pub const TRANQUILIZER: Equipment = Equipment {
+    name: "Tranquilizer",
+    kind: "Accessory : Tranquilizer",
+    blurb: "Tranquilizing a dinosaur is an alternative to killing it. This will drop the dinosaur where it stands with a quick-acting drug. Use of the Tranquilizer adds 25% to your total points acquired during that hunt.",
+    score: 1.25,
+    note: "+25%",
+};
+
+/// Observer Mode (`MENU/TXT/OBSERVE.NFO`): a hunt with no weapon and no score.
+pub const OBSERVER: Equipment = Equipment {
+    name: "Observer Mode",
+    kind: "Hunting mode",
+    blurb: "Use the Observer Mode to familiarize yourself with dinosaur behavior and different terrain. Please note that no weapons and accessories are available in this mode except binoculars and the area map.",
+    score: 0.0,
+    note: "NO SCORE",
+};
+
+/// A hunting time from the console's Dawn / Day / Night switch, with the hour
+/// the port's clock opens at and the console's own note (`DAY1..3.NFO`).
+pub struct HuntTime {
+    pub name: &'static str,
+    /// Local hour the hunt starts at, 0 to 24.
+    pub hour: f32,
+    pub blurb: &'static str,
+}
+
+pub static HUNT_TIMES: [HuntTime; 3] = [
+    HuntTime {
+        name: "Dawn",
+        // The sky is still warming into daylight, as it is an hour after sunrise.
+        hour: 5.9,
+        blurb: "Dawn is a good time for hunting herbivorous creatures, because they are less scarable. Carnivores are less aggressive at dawn.",
+    },
+    HuntTime {
+        name: "Day",
+        hour: 9.5,
+        blurb: "Day is the best time for a hunt, because you can see every move of a dinosaur much better than at night or dawn. It is good for beginners.",
+    },
+    HuntTime {
+        name: "Night",
+        hour: 21.5,
+        blurb: "You are hunting at night using the night-vision system. At night many of the small herbivorous creatures are sleeping. However, carnivores are more aggressive at night.",
+    },
+];

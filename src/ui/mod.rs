@@ -24,6 +24,8 @@ impl Plugin for UiPlugin {
                 theme::hover_art,
                 menu_scene::animate.run_if(in_state(Screen::MainMenu)),
                 hunt_setup::paint_choices.run_if(in_state(Screen::HuntSetup)),
+                hunt_setup::paint_toggles.run_if(in_state(Screen::HuntSetup)),
+                hunt_setup::scroll.run_if(in_state(Screen::HuntSetup)),
                 options::sync_overlay,
             ),
         )

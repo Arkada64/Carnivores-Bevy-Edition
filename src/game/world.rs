@@ -59,7 +59,17 @@ pub fn setup(
 ) {
     *calls = crate::game::calls::Calls::default();
     session.health = crate::game::MAX_HEALTH;
-    session.ammo = selection.weapon().ammo.unwrap_or(6);
+    // Equipment and the hunt's own rules, as the console applies them: a double
+    // load doubles every weapon's clip, and Observer Mode issues no weapon at
+    // all (`OBSERVE.NFO`).
+    let mut ammo = selection.weapon().ammo.unwrap_or(6);
+    if selection.equipped(crate::content::DOUBLE_AMMO) {
+        ammo *= 2;
+    }
+    session.ammo = if selection.observer { 0 } else { ammo };
+    session.score_factor = selection.score_factor();
+    session.observer = selection.observer;
+    session.tranq = selection.tranq;
     session.cooldown = 0.0;
     session.shots = 0;
     session.weapon_state = crate::game::weapon::HOLSTERED;
@@ -109,6 +119,9 @@ pub fn setup(
     session.score = 0;
     session.kills = 0;
     session.hit_flash = 0.0;
+    // The console's Dawn / Day / Night switch (`OptDayNight`), applied to the
+    // clock the sky and the light run on.
+    climate.hour = selection.time().hour;
 
     spawn_lights(&mut commands);
 }

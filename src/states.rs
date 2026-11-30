@@ -17,11 +17,34 @@ pub enum Screen {
 }
 
 /// What the player currently has selected in the hunt configuration menu.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct HuntSelection {
     pub area: usize,
     pub target: usize,
     pub weapon: usize,
+    /// Index into [`content::HUNT_TIMES`].
+    pub time: usize,
+    /// The console's Tranquilizer switch.
+    pub tranq: bool,
+    /// The console's Observer Mode switch.
+    pub observer: bool,
+    /// One switch per [`content::EQUIPMENT`] entry.
+    pub equipment: [bool; 3],
+}
+
+impl Default for HuntSelection {
+    fn default() -> Self {
+        Self {
+            area: 0,
+            target: 0,
+            weapon: 0,
+            // The port has always opened its hunts in daylight.
+            time: 1,
+            tranq: false,
+            observer: false,
+            equipment: [false; 3],
+        }
+    }
 }
 
 impl HuntSelection {
@@ -35,6 +58,36 @@ impl HuntSelection {
 
     pub fn weapon(&self) -> &'static content::Weapon {
         &content::WEAPONS[self.weapon]
+    }
+
+    /// The time of day the hunt opens at.
+    pub fn time(&self) -> &'static content::HuntTime {
+        &content::HUNT_TIMES[self.time.min(content::HUNT_TIMES.len() - 1)]
+    }
+
+    /// Whether an accessory from [`content::EQUIPMENT`] is packed.
+    pub fn equipped(&self, index: usize) -> bool {
+        self.equipment.get(index).copied().unwrap_or(false)
+    }
+
+    /// The hunt's point multiplier: the tranquilizer adds a quarter, every
+    /// accessory takes its own percentage off (`Game.cpp`), and Observer Mode
+    /// does not score at all.
+    pub fn score_factor(&self) -> f32 {
+        if self.observer {
+            return 0.0;
+        }
+        let mut factor = if self.tranq {
+            content::TRANQUILIZER.score
+        } else {
+            1.0
+        };
+        for (index, equipment) in content::EQUIPMENT.iter().enumerate() {
+            if self.equipped(index) {
+                factor *= equipment.score;
+            }
+        }
+        factor
     }
 
     /// Which original game and area file this selection maps to, if any.

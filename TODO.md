@@ -29,6 +29,21 @@
       `import_assets`; portraits, land pictures, ammo icons and button plates
       come from an export that lives outside the source-only repository.
 
+## Hunt setup (30 November)
+
+- [ ] Radar is in the console's equipment column (-30%) but the port has no
+      area-map HUD for it to turn on, so it is left out of the list until a map
+      screen exists; the equipment icons skip `EQUIP2` for the same reason.
+- [ ] Night hunts open at 21:30 and rely on the port's moonlight: the originals
+      switch on a green night-vision view, which the port does not have.
+- [ ] Dawn and Night change animal behaviour in the originals (small herbivores
+      sleep at night, carnivores are tamer at dawn and bolder at night). Only the
+      clock follows the switch so far.
+- [ ] Tranquilized animals lie where they fall for 45 s and are not recorded as
+      trophies anywhere, because the trophy room keeps no records yet.
+- [ ] The ACCOUNT plate shows the hunt's point multiplier rather than a points
+      balance: the port has no credits economy to spend or earn yet.
+
 ## Scenery density (solved)
 
 The original source (publicly released Action Forms code) settles it: there is

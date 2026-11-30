@@ -897,7 +897,16 @@ pub fn behave(
         let mut seen_now = false;
 
         if aware {
-            let senses = content::senses(animal.species);
+            let mut senses = content::senses(animal.species);
+            // Camouflage hides the hunter from sight and cover scent from the
+            // nose. Both work the way the originals' percentages read: the
+            // animal has to be that much closer to notice.
+            if selection.equipped(content::CAMOUFLAGE) {
+                senses.look /= content::EQUIPMENT[content::CAMOUFLAGE].score;
+            }
+            if selection.equipped(content::COVER_SCENT) {
+                senses.smell /= content::EQUIPMENT[content::COVER_SCENT].score;
+            }
             let toward = Vec3::new(to_player.x, 0.0, to_player.z).normalize_or_zero();
             let k_r = distance / 30.0 * 2.5 / (1.5 + SENSITIVITY);
             if k_r <= 2.0 {

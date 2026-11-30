@@ -374,6 +374,12 @@ pub fn weapon(
         return;
     }
 
+    // Observer Mode carries no weapon at all: the originals issue binoculars and
+    // the area map and nothing else (`OBSERVE.NFO`).
+    if session.observer {
+        return;
+    }
+
     if keys.just_pressed(KeyCode::KeyH) {
         match session.weapon_state {
             weapon::HOLSTERED if session.ammo > 0 => {
@@ -459,12 +465,18 @@ pub fn weapon(
         animal.health -= damage;
         animal.alert = 1.0;
         if animal.health <= 0.0 && animal.dead.is_none() {
-            animal.dead = Some(1.1);
+            // A tranquilizer round puts the animal down where it stands and
+            // leaves it there; a bullet is carted off once it has fallen
+            // (`AddShipTask` skips the ship when `Tranq` is on).
+            animal.dead = Some(if session.tranq { 45.0 } else { 1.1 });
             // Ambient wildlife dies, but it is not quarry: no kill, no score.
             let points = content::SPECIES[animal.species].points;
-            if points > 0 {
+            if points > 0 && !session.observer {
                 session.kills += 1;
-                session.score += points * if on_head { 2 } else { 1 };
+                // `Game.cpp`: a head hit doubles, the tranquilizer adds a
+                // quarter, every accessory takes its own percentage off.
+                let share = if on_head { 2.0 } else { 1.0 } * session.score_factor;
+                session.score += (points as f32 * share).round() as u32;
             }
         }
         break;

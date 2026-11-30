@@ -56,6 +56,15 @@ pub struct HuntSession {
     pub score: u32,
     pub kills: u32,
     pub herd: u32,
+    /// Multiplier on the points each kill pays: the tranquilizer adds a quarter,
+    /// camouflage and cover scent take their own percentages off, and Observer
+    /// Mode pays nothing at all.
+    pub score_factor: f32,
+    /// Observer Mode: the hunter carries no weapon and kills nothing.
+    pub observer: bool,
+    /// The tranquilizer is loaded: a hit puts the animal down instead of
+    /// sending it away as a trophy.
+    pub tranq: bool,
     /// Seconds left on the hit-marker flash.
     pub hit_flash: f32,
 }
