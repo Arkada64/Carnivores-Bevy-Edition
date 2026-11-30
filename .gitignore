@@ -4,6 +4,9 @@
 # Editor/agent workspace metadata
 /.freebuff
 
+# The trophy room's book, C2's `trophy0%d.sav`
+/saves/
+
 # Stray backups, logs and captures
 *.bak
 *.log

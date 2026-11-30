@@ -40,7 +40,24 @@ impl Plugin for UiPlugin {
             .add_systems(OnExit(Screen::MainMenu), music::stop)
             .add_systems(OnEnter(Screen::HuntSetup), music::start)
             .add_systems(OnExit(Screen::HuntSetup), music::stop)
-            .add_systems(OnEnter(Screen::Trophy), trophy::spawn)
+            // The trophy room is an ordinary hunt world without a hunt: the
+            // hunt's own look and walk systems drive it.
+            .add_systems(OnEnter(Screen::Trophy), trophy::setup)
+            .add_systems(
+                Update,
+                (trophy::select, trophy::paint, trophy::keys)
+                    .chain()
+                    .run_if(in_state(Screen::Trophy)),
+            )
+            .add_systems(
+                Update,
+                (crate::game::player::look, crate::game::player::movement)
+                    .run_if(in_state(Screen::Trophy)),
+            )
+            .add_systems(
+                OnExit(Screen::Trophy),
+                (crate::game::world::teardown, trophy::save, theme::cleanup),
+            )
             .add_systems(OnEnter(Screen::Credits), credits::spawn)
             .add_systems(OnEnter(Screen::Failed), game_over::spawn)
             .add_systems(
@@ -54,7 +71,6 @@ impl Plugin for UiPlugin {
                 (crate::game::world::teardown, theme::cleanup),
             )
             .add_systems(OnExit(Screen::HuntSetup), theme::cleanup)
-            .add_systems(OnExit(Screen::Trophy), theme::cleanup)
             .add_systems(OnExit(Screen::Credits), theme::cleanup)
             .add_systems(OnExit(Screen::Failed), theme::cleanup);
     }

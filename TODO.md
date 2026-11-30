@@ -44,8 +44,15 @@
 - [x] The console files the trophy and its score at the kill (`AddShipTask`) and shows
       a `TrophyTime` note for twenty seconds; the port raises its plate on the same
       twenty-second timer, with rows for the modifiers the console never printed.
-- [ ] Nothing keeps the records: the plate is a notice, and the trophy room still opens
-      on an empty book, so a hunt's trophies are gone when the hunt ends.
+- [x] Nothing keeps the records: the plate is a notice, and the trophy room still opens
+      on an empty book, so a hunt's trophies are gone when the hunt ends. The room now
+      files every kill in Carnivores 2's own `TROPHY.MAP`, hangs it on a landing cell and
+      saves the book to `saves/trophy01.sav`.
+- [ ] The lodge has no collisions: its walls are scenery, so the hunter can walk through
+      them and out of the building. The console's map carries its own collision data.
+- [ ] The room is silent: `TROPHY.RSC`'s ambient beds are not played there.
+- [ ] The room opens in the middle of the hall rather than on `PlaceHunter`'s cell (76, 70),
+      which stands against an inner partition and fills half the frame with stone.
 - [ ] The binos and the calls still work while a body is being collected, but nothing
       stops the hunter shooting a second animal during the lift: the queue holds it
       and the next hull is called when this one is home.
@@ -60,8 +67,9 @@
 - [ ] Dawn and Night change animal behaviour in the originals (small herbivores
       sleep at night, carnivores are tamer at dawn and bolder at night). Only the
       clock follows the switch so far.
-- [ ] Tranquilized animals lie where they fall for 45 s; the plate prints the drug's
-      score, but the trophy room keeps no records, so nothing is filed.
+- [ ] Tranquilized animals lie where they fall for 45 s. They are filed in the trophy
+      room like any other kill, as the port pays points for the drug, where the console
+      skipped the whole record (`if (!Tranq)`).
 - [ ] The ACCOUNT plate shows the hunt's point multiplier rather than a points
       balance: the port has no credits economy to spend or earn yet.
 
@@ -118,9 +126,9 @@ scale.
       draws an empty space there. A bundled face would make it the same everywhere.
 - [x] Paint the remaining screens: Options is a DinoHunt field terminal using
       the original arrow buttons from `LOC_OFF.TGA`, Pause and Credits sit on the
-      carved plate buttons, the trophy room opened as its own screen over a
-      painted lodge backdrop, and the hunt-failed casualty report uses the same
-      sheet. The trophy room's record book still needs the scoring port.
+      carved plate buttons, and the hunt-failed casualty report uses the same
+      sheet. The trophy room has since become a real place — see *The trophy
+      room* in `PROGRESS.md` — instead of a painted backdrop.
 
 ## Menu audio
 

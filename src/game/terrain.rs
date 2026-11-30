@@ -241,8 +241,18 @@ impl ActiveTerrain {
 }
 
 pub fn load(kind: MapKind, number: u8) -> Result<AreaMap, String> {
+    read_map(kind, number, &format!("area{number}"))
+}
+
+/// An area the originals named instead of numbering — `AREAS/TROPHY.MAP`, the
+/// lodge the trophy room stands in.
+pub fn load_named(kind: MapKind, name: &str) -> Result<AreaMap, String> {
+    read_map(kind, 0, name)
+}
+
+fn read_map(kind: MapKind, number: u8, name: &str) -> Result<AreaMap, String> {
     let started = Instant::now();
-    let (map_path, rsc_path) = find_area_files(kind, number)?;
+    let (map_path, rsc_path) = find_files(kind, name)?;
     let data =
         fs::read(&map_path).map_err(|error| format!("cannot read {}: {error}", map_path.display()))?;
 
@@ -349,8 +359,19 @@ pub(crate) fn find_area_files(
     kind: MapKind,
     number: u8,
 ) -> Result<(PathBuf, Option<PathBuf>), String> {
+    find_files(kind, &format!("area{number}"))
+}
+
+pub(crate) fn find_named_files(
+    kind: MapKind,
+    name: &str,
+) -> Result<(PathBuf, Option<PathBuf>), String> {
+    find_files(kind, name)
+}
+
+fn find_files(kind: MapKind, wanted: &str) -> Result<(PathBuf, Option<PathBuf>), String> {
     let directory = PathBuf::from(kind.data_root()).join("AREAS");
-    let wanted = format!("area{number}");
+    let wanted = wanted.to_ascii_lowercase();
     let mut map = None;
     let mut rsc = None;
 
@@ -532,7 +553,9 @@ pub fn find_spawn(map: &AreaMap) -> (Vec3, Vec3) {
 
 /// One of the map's landing cells, picked by the area so a hunt always opens the
 /// same way. The originals roll a fresh one every time.
-fn landing_cell(map: &AreaMap) -> Option<(usize, usize)> {
+/// Every cell the area's authors flagged 254, in map order. The trophy room's
+/// are its mounting points: `PlaceTrophy` stands one record on each.
+pub fn landing_cells(map: &AreaMap) -> Vec<(usize, usize)> {
     let mut landings = Vec::new();
     for j in 0..map.cells {
         for i in 0..map.cells {
@@ -541,6 +564,11 @@ fn landing_cell(map: &AreaMap) -> Option<(usize, usize)> {
             }
         }
     }
+    landings
+}
+
+fn landing_cell(map: &AreaMap) -> Option<(usize, usize)> {
+    let landings = landing_cells(map);
     if landings.is_empty() {
         return None;
     }

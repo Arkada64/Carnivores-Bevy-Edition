@@ -14,6 +14,7 @@ pub mod ship;
 pub mod sky;
 pub mod terrain;
 pub mod terrain_material;
+pub mod trophies;
 pub mod trophy;
 pub mod viewmodel;
 pub mod water;
@@ -107,6 +108,7 @@ impl Plugin for HuntPlugin {
         .init_resource::<climate::Climate>()
         .init_resource::<ship::ShipQueue>()
         .init_resource::<trophy::TrophyCard>()
+        .insert_resource(trophies::TrophyRoom::load())
             .add_systems(Update, pause::escape)
             .add_systems(
                 OnEnter(Screen::Hunt),

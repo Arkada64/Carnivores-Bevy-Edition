@@ -11,13 +11,15 @@
 //! never had — a tranquilizer's quarter, an accessory's percentage, a head hit,
 //! whether the transport is on its way — and the plate grows to fit. It is
 //! nine-sliced for that reason, so the stone border stays the size it was
-//! painted while the middle stretches.
+//! painted while the middle stretches. The trophy room prints the same rows, in
+//! the console's own five-line form, on `MENU/TROPHY.TGA`.
 
 use bevy::prelude::*;
 use bevy::sprite::{BorderRect, SliceScaleMode, TextureSlicer};
 use bevy::ui::widget::NodeImageMode;
 
 use crate::content;
+use crate::game::trophies::{Trophy, TrophyRoom};
 use crate::game::HuntWorld;
 
 /// `TrophyTime = 20 * 1000`.
@@ -36,25 +38,6 @@ const PLATE_H: f32 = 159.0;
 const LABEL: Color = Color::srgb(0.75, 0.75, 0.75);
 const VALUE: Color = srgb_u8(0x00, 0xBF, 0xBF);
 
-/// One kill, ready to print.
-pub struct Kill {
-    pub species: usize,
-    pub weapon: usize,
-    /// What the hunt paid for it, and the species' own value before modifiers.
-    pub score: u32,
-    pub base: u32,
-    /// The shot took the head, which doubles the points.
-    pub head: bool,
-    /// Metres from the hunter to the animal.
-    pub range: f32,
-    /// The hunt's modifier stack (`HuntSelection::score_factor`).
-    pub factor: f32,
-    pub tranq: bool,
-    /// Whether the transport was called for the body.
-    pub collected: bool,
-    pub equipped: [bool; 3],
-}
-
 /// The card on screen, and the record it prints.
 #[derive(Resource, Default)]
 pub struct TrophyCard {
@@ -71,14 +54,14 @@ pub struct Row {
     cells: Vec<Cell>,
 }
 
-pub struct Cell {
+struct Cell {
     label: String,
     value: String,
     tint: Tint,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Tint {
+enum Tint {
     /// The console's cyan.
     Value,
     /// Points on the hunter's side, such as the tranquilizer's quarter.
@@ -93,53 +76,55 @@ pub enum Tint {
 #[derive(Component)]
 pub struct TrophyPlate;
 
-/// Builds the record for one kill and raises the plate. Called from the shot.
-pub fn record(card: &mut TrophyCard, kill: Kill) {
-    let info = &content::SPECIES[kill.species];
-    let weapon = &content::WEAPONS[kill.weapon];
-    let (year, month, day, hour, minute) = wall_clock();
+/// Files a kill in the room and raises the plate for it. Called from the shot.
+pub fn record(room: &mut TrophyRoom, card: &mut TrophyCard, trophy: Trophy) {
+    room.add(trophy.clone());
+    room.save();
+    card.rows = rows(&trophy);
+    card.timer = SHOWN;
+    card.fresh = true;
+}
 
-    let mut rows = Vec::with_capacity(10);
+/// The console's five lines, as `DrawTrophyText` prints them.
+pub fn core_rows(trophy: &Trophy) -> Vec<Row> {
+    let info = &content::SPECIES[trophy.species];
+    let weapon = &content::WEAPONS[trophy.weapon];
+    let mut rows = Vec::with_capacity(5);
+
     rows.push(Row::one("Name: ", info.name, Tint::Value));
-    let mut facts = Row::one("Weapon: ", weapon.name, Tint::Value);
-    facts.push("Range of kill: ", format!("{:.1}m", kill.range), Tint::Value);
-    rows.push(facts);
     if info.mass > 0.0 {
         let mut size = Row::one("Weight: ", format!("{:.2}T", info.mass), Tint::Value);
-        size.push(
-            "Danger: ",
-            match info.danger {
-                content::Danger::Harmless => "Harmless".to_string(),
-                content::Danger::DangerousIfWounded => "Dangerous if wounded".to_string(),
-                content::Danger::ExtremelyDangerous => "Extremely dangerous".to_string(),
-            },
-            Tint::Value,
-        );
+        size.push("Danger: ", danger(info), Tint::Value);
         rows.push(size);
     }
+    let mut facts = Row::one("Weapon: ", weapon.name, Tint::Value);
+    facts.push("Range of kill: ", format!("{:.1}m", trophy.range), Tint::Value);
+    rows.push(facts);
+    let mut score = Row::one("Score: ", trophy.score.to_string(), Tint::Value);
     // The console prints the score alone; the port's hunt multiplies it, so the
     // plate shows the sum as well as the result.
-    let mut score = Row::one("Score: ", kill.score.to_string(), Tint::Good);
     score.push(
         "Base: ",
-        format!("{} x{:.2}", kill.base, kill.factor),
+        format!("{} x{:.2}", trophy.base, trophy.factor),
         Tint::Note,
     );
     rows.push(score);
-    let mut stamp = Row::one(
-        "Date: ",
-        format!("{day:02}.{month:02}.{year}"),
-        Tint::Note,
-    );
+    let (year, month, day, hour, minute) = trophy.taken;
+    let mut stamp = Row::one("Date: ", format!("{day:02}.{month:02}.{year}"), Tint::Note);
     stamp.push("Time: ", format!("{hour:02}:{minute:02}"), Tint::Note);
     rows.push(stamp);
 
-    // What the console never had. Each one is the same kind of row, so a later
-    // addition is one more line rather than a new layout.
-    if kill.head {
+    rows
+}
+
+/// The whole card: the console's lines and what the port's hunt adds to them.
+pub fn rows(trophy: &Trophy) -> Vec<Row> {
+    let mut rows = core_rows(trophy);
+
+    if trophy.head {
         rows.push(Row::one("Head shot: ", "x2", Tint::Good));
     }
-    if kill.tranq {
+    if trophy.tranq {
         rows.push(Row::one(
             "Tranquilizer: ",
             format!("+{}%", percent_mark(content::TRANQUILIZER.score)),
@@ -147,7 +132,7 @@ pub fn record(card: &mut TrophyCard, kill: Kill) {
         ));
     }
     for (index, equipment) in content::EQUIPMENT.iter().enumerate() {
-        if !kill.equipped.get(index).copied().unwrap_or(false) {
+        if !trophy.equipped.get(index).copied().unwrap_or(false) {
             continue;
         }
         let tint = if equipment.score < 1.0 {
@@ -163,9 +148,9 @@ pub fn record(card: &mut TrophyCard, kill: Kill) {
     }
     rows.push(Row::one(
         "Transport: ",
-        if kill.collected {
+        if trophy.collected {
             "called".to_string()
-        } else if kill.tranq {
+        } else if trophy.tranq {
             "not called, drug used".to_string()
         } else {
             "not called".to_string()
@@ -173,9 +158,7 @@ pub fn record(card: &mut TrophyCard, kill: Kill) {
         Tint::Note,
     ));
 
-    card.rows = rows;
-    card.timer = SHOWN;
-    card.fresh = true;
+    rows
 }
 
 /// Raises the plate for a fresh record and takes it down when the console would.
@@ -207,50 +190,6 @@ pub fn present(
 }
 
 fn spawn(commands: &mut Commands, assets: &AssetServer, rows: &[Row]) {
-    // `DrawTrophyText` lays its lines out from the top of the plate down, so the
-    // plate grows with the record instead of overlapping the last line.
-    let mut lines = Vec::with_capacity(rows.len());
-    for row in rows {
-        let mut cells = Vec::with_capacity(row.cells.len());
-        for cell in &row.cells {
-            cells.push((
-                Node {
-                    column_gap: px(4),
-                    ..default()
-                },
-                children![
-                    (
-                        Text::new(cell.label.clone()),
-                        TextFont {
-                            font_size: FontSize::Px(12.0),
-                            ..default()
-                        },
-                        TextColor(LABEL),
-                    ),
-                    (
-                        Text::new(cell.value.clone()),
-                        TextFont {
-                            font_size: FontSize::Px(12.0),
-                            ..default()
-                        },
-                        TextColor(tint(cell.tint)),
-                    ),
-                ],
-            ));
-        }
-        lines.push((
-            Node {
-                width: percent(100),
-                min_height: px(LINE),
-                column_gap: px(16),
-                flex_wrap: FlexWrap::Wrap,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            Children::spawn(SpawnIter(cells.into_iter())),
-        ));
-    }
-
     commands.spawn((
         HuntWorld,
         TrophyPlate,
@@ -301,11 +240,74 @@ fn spawn(commands: &mut Commands, assets: &AssetServer, rows: &[Row]) {
                         padding: UiRect::axes(px(PAD_X), px(PAD_Y)),
                         ..default()
                     },
-                    Children::spawn(SpawnIter(lines.into_iter())),
+                    children![rows_ui(rows, 12.0, LINE)],
                 ),
             ],
         )],
     ));
+}
+
+/// The record as a column of lines, so the score card and the trophy room print
+/// the same thing with their own type sizes.
+pub fn rows_ui(rows: &[Row], font: f32, line: f32) -> impl Bundle {
+    let mut lines = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cells = Vec::with_capacity(row.cells.len());
+        for cell in &row.cells {
+            cells.push((
+                Node {
+                    column_gap: px(4),
+                    ..default()
+                },
+                children![
+                    (
+                        Text::new(cell.label.clone()),
+                        TextFont {
+                            font_size: FontSize::Px(font),
+                            ..default()
+                        },
+                        TextColor(LABEL),
+                    ),
+                    (
+                        Text::new(cell.value.clone()),
+                        TextFont {
+                            font_size: FontSize::Px(font),
+                            ..default()
+                        },
+                        TextColor(tint(cell.tint)),
+                    ),
+                ],
+            ));
+        }
+        lines.push((
+            Node {
+                width: percent(100),
+                min_height: px(line),
+                column_gap: px(16),
+                flex_wrap: FlexWrap::Wrap,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Children::spawn(SpawnIter(cells.into_iter())),
+        ));
+    }
+    (
+        Node {
+            width: percent(100),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(2),
+            ..default()
+        },
+        Children::spawn(SpawnIter(lines.into_iter())),
+    )
+}
+
+fn danger(info: &content::Species) -> &'static str {
+    match info.danger {
+        content::Danger::Harmless => "Harmless",
+        content::Danger::DangerousIfWounded => "Dangerous if wounded",
+        content::Danger::ExtremelyDangerous => "Extremely dangerous",
+    }
 }
 
 impl Row {
@@ -339,36 +341,6 @@ fn tint(tint: Tint) -> Color {
 
 fn percent_mark(factor: f32) -> u32 {
     ((factor - 1.0) * 100.0).round().abs() as u32
-}
-
-/// The date and hour of the kill. `AddShipTask` stamps `GetLocalTime`, which
-/// the port cannot reach without a timezone database, so this is UTC.
-fn wall_clock() -> (i64, u32, u32, u32, u32) {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or(0);
-    let days = seconds.div_euclid(86_400);
-    let of_day = seconds.rem_euclid(86_400);
-
-    // Howard Hinnant's `civil_from_days`: days since 1970 to a calendar date.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let year = yoe + era * 400 + i64::from(month <= 2);
-
-    (
-        year,
-        month,
-        day,
-        (of_day / 3600) as u32,
-        ((of_day % 3600) / 60) as u32,
-    )
 }
 
 const fn srgb_u8(r: u8, g: u8, b: u8) -> Color {

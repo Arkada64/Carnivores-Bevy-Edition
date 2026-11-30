@@ -5,6 +5,35 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+**The trophy room is the lodge itself.** The painted backdrop and its empty ledger are gone: the
+menu's TROPHY plate now opens Carnivores 2's own `AREAS/TROPHY.MAP` and `TROPHY.RSC` — the stone
+hall, its doorway and its floor — and the hunter stands inside it with the game's ordinary camera,
+looking and walking with the hunt's own controls. The map's landing cells are the mounting points
+`PlaceTrophy` uses, a band of six down each wall; the port reads all 24 from the object map the
+way a hunt reads its spawn, sorts them around the hall so the records run in order, and stands
+each one there at the scale it was hunted at, facing the middle of the room.
+
+The records are kept now. `AddShipTask`'s trophy owns the species, the animal's scale, the weapon,
+the score, the range and the local date and hour; the port's `TrophyRoom` adds what its hunt knows
+on top — a head hit, the tranquilizer, the accessories, the transport — and writes them to
+`saves/trophy01.sav`, which is C2's `trophy0%d.sav` in a different directory. The file is written
+whenever a kill is filed, when the room is left and when a trophy comes off the wall, and it is
+read at launch, so the lodge fills up across sessions.
+
+Inside, looking at an animal brings up `MENU/TROPHY.TGA` in the bottom-right corner — the
+console's own `TrophyPic`, with its painted `PRESS R TO REMOVE` — carrying the same five lines the
+hunt's plate prints: name, weight and danger, weapon and range of kill, score beside the hunt's
+base and multiplier, and the date and hour. `R` takes the trophy under the reticle off the wall
+and rehangs the room, which is `RemoveCurrentTrophy`'s shifting of the character list; Escape
+walks back out to the menu.
+
+Verified from a scripted visit with three records on the books: the map reported 24 mounting
+points, the three animals stood along the wall with their own records on the plate, `R` removed
+the one under the reticle (three records became two, and the save file was rewritten with the two
+that were left), and the next launch read both back.
+
+## 30 November 2026
+
 **The main menu is a title and five plates.** The explanation that filled the column before — the
 DinoHunt kicker, the `ULTIMATE` line, the fan-reimplementation paragraph and the area-and-build
 footer — is gone, and the port's own name stands over the buttons in the originals' lettering:

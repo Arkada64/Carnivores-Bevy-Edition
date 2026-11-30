@@ -54,6 +54,10 @@ Working today:
   console never had, for head hits, the tranquilizer, the accessories and the transport.
 - The DinoHunt transport: a kill on dry land calls `Ship2a` in from ninety metres out, and it
   winches the body up and carries it home, with the hull's own jet, winch and voice cues.
+- The trophy room as a place rather than a picture: the menu opens Carnivores 2's own
+  `TROPHY.MAP` lodge, every kill is filed there and stands on the map's landing cells, and
+  looking at one prints its record on the console's `TROPHY.TGA` plate. The book is saved to
+  `saves/trophy01.sav` and read back at launch.
 - Menus painted from the games' art: a live 3D main menu over a real island, where the
   dinosaur walks and idles on the game's own animal AI, its title carved over the plates in the
   originals' lettering; a hunt setup screen in the Carnivores 2 console's arrangement, drawn for
@@ -62,8 +66,8 @@ Working today:
 
 Still open:
 
-- The trophy room's scoring port, and the rest of the original HUD art (the weapon
-  paintings and the ammo strip) instead of code-drawn frames.
+- The rest of the original HUD art (the weapon paintings and the ammo strip) instead of
+  code-drawn frames, and collisions in the trophy lodge, whose walls are scenery.
 - The Carnivores 2 console's radar accessory, which needs the area map first, and the
   night-vision view its night hunts use. Its dawn/day/night switch, tranquilizer, observer
   mode and the rest of the equipment column are wired into the hunt.

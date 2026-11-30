@@ -112,7 +112,22 @@ pub fn pcm_wav(pcm: &[u8]) -> Vec<u8> {
 
 pub fn load(kind: MapKind, number: u8) -> Result<Scenery, String> {
     let (_, rsc_path) = terrain::find_area_files(kind, number)?;
-    let path = rsc_path.ok_or_else(|| format!("no RSC for {} area {number}", kind.label()))?;
+    read(kind, rsc_path, &format!("{} area {number}", kind.label()))
+}
+
+/// The scenery of an area the originals named rather than numbered, such as the
+/// trophy room's lodge.
+pub fn load_named(kind: MapKind, name: &str) -> Result<Scenery, String> {
+    let (_, rsc_path) = terrain::find_named_files(kind, name)?;
+    read(kind, rsc_path, &format!("{} {name}", kind.label()))
+}
+
+fn read(
+    kind: MapKind,
+    rsc_path: Option<std::path::PathBuf>,
+    which: &str,
+) -> Result<Scenery, String> {
+    let path = rsc_path.ok_or_else(|| format!("no RSC for {which}"))?;
     let data = fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     parse(kind, &data).map_err(|error| format!("{}: {error}", path.display()))
 }

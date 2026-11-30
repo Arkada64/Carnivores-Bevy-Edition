@@ -8,6 +8,7 @@ use crate::game::animals::Animal;
 use crate::game::binocular::Binoculars;
 use crate::game::terrain::ActiveTerrain;
 use crate::game::ship;
+use crate::game::trophies;
 use crate::game::trophy;
 use crate::game::weapon;
 use crate::game::world;
@@ -351,6 +352,7 @@ pub fn weapon(
     mut session: ResMut<HuntSession>,
     mut ships: ResMut<ship::ShipQueue>,
     mut card: ResMut<trophy::TrophyCard>,
+    mut room: ResMut<trophies::TrophyRoom>,
     camera: Query<&Transform, With<Player>>,
     mut animals: Query<(Entity, &mut Animal, &Transform)>,
     mut commands: Commands,
@@ -495,18 +497,21 @@ pub fn weapon(
                 // The console raises its trophy plate here (`TrophyTime`), and
                 // the port's plate also prints the modifiers it never had.
                 trophy::record(
+                    &mut room,
                     &mut card,
-                    trophy::Kill {
+                    trophies::Trophy {
                         species: animal.species,
+                        scale: animal.scale,
                         weapon: selection.weapon,
                         score: paid,
                         base: points,
+                        factor: session.score_factor,
                         head: on_head,
                         range,
-                        factor: session.score_factor,
                         tranq: session.tranq,
                         collected: !session.tranq,
                         equipped: selection.equipment,
+                        taken: trophies::now(),
                     },
                 );
             }
