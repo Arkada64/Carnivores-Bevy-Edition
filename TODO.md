@@ -1,5 +1,34 @@
 # TODO
 
+## Reported from play (30 November)
+
+- [x] Abandoning a hunt crashed the menu with `Resource does not exist`:
+      `world::teardown` removed `Herds`, which the menu's own setup and
+      behaviour systems require. Teardown empties it instead.
+- [x] Water stood up out of ponds. Each body now keeps one surface level (the
+      middle of its own cells) and dry cells borrow the nearest body's level, so
+      shoreline triangles cannot slope from a hill lake down to the sea.
+- [ ] Water depth is still a shore-distance field rather than a sea bed, so open
+      water in a small pond reads as shallow. C2 and Ice Age store the bed as
+      zero; Carnivores 1's `HMap2` has the real bed and could feed the shader.
+- [ ] Compare a handful of Carnivores 1 lakes against original captures: the
+      body's median level is a good guess at the surface, not the authored one.
+- [x] Clouds drew as flat horizontal sheets: the cloud noise took the slab's own
+      height as its vertical coordinate. It is sampled in world space now, with
+      the vertical stretched so the puffs read as volumes.
+- [ ] The horizon band of the cloud layer still compresses into streaks at low
+      view angles; worth a distance-based fade if it bothers.
+- [x] The wind vane drew inside out (front-face culling on a model wound the
+      other way) and was sized from its width alone. Both dials draw both faces
+      now and the vane uses its larger horizontal extent.
+- [ ] Check the dials' size and placement against Carnivores 2 captures; the
+      vane reads as a ring with an arrow at present, which may be too wide.
+- [x] Revolver: Ice Age's `PISTOL.CAR` and its `Weapon*.TGA` painting both load
+      (`ui/weapon/6.png`), verified in game and in the hunt setup screen.
+- [ ] The HUD and menu art under `assets/ui/**` is not produced by
+      `import_assets`; portraits, land pictures, ammo icons and button plates
+      come from an export that lives outside the source-only repository.
+
 ## Scenery density (solved)
 
 The original source (publicly released Action Forms code) settles it: there is

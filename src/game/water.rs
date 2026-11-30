@@ -70,7 +70,12 @@ pub struct WaterSurface(pub Handle<WaterMaterial>);
 struct Sea {
     /// Red is depth over [`MAX_DEPTH`], green marks water.
     cells: Vec<u8>,
-    /// Level the flat part of the surface sits at.
+    /// Surface height of every cell: a water cell's own level, or the level of
+    /// the nearest water cell. Dry cells borrow the nearest level so the
+    /// triangles that cross a shoreline stay flat, instead of sloping from a
+    /// hill lake down to the sea.
+    levels: Vec<f32>,
+    /// The map's own water level, used for the surface's shader parameters.
     level: f32,
 }
 
@@ -143,12 +148,92 @@ impl Sea {
             }
         }
 
-        Some(Self { cells: bytes, level })
-    }
+        // Each body of water keeps its own surface height. Carnivores 1 stores a
+        // lake's level in the height map, so an island with a lake in the hills
+        // and a sea at the shore has water at both heights; giving every dry
+        // cell the map's median level tilted the shoreline triangles from the
+        // lake down to the sea and pulled the surface up over the bank. One
+        // body also gets one level, taken from the middle of its own cells: a
+        // stream or a stray cell written at another height no longer stands a
+        // corner of the map up on end.
+        let mut body = vec![usize::MAX; cells * cells];
+        let mut bodies: Vec<Vec<f32>> = Vec::new();
+        for j in 0..cells {
+            for i in 0..cells {
+                let start = index(i, j);
+                if !map.is_water(i, j) || body[start] != usize::MAX {
+                    continue;
+                }
+                let id = bodies.len();
+                let mut heights = Vec::new();
+                let mut stack = vec![start];
+                body[start] = id;
+                while let Some(cell) = stack.pop() {
+                    let ci = cell % cells;
+                    let cj = cell / cells;
+                    heights.push(map.height_at(ci, cj));
+                    for (x, y) in [
+                        (ci.wrapping_sub(1), cj),
+                        (ci + 1, cj),
+                        (ci, cj.wrapping_sub(1)),
+                        (ci, cj + 1),
+                    ] {
+                        if x >= cells || y >= cells {
+                            continue;
+                        }
+                        let target = index(x, y);
+                        if body[target] != usize::MAX || !map.is_water(x, y) {
+                            continue;
+                        }
+                        body[target] = id;
+                        stack.push(target);
+                    }
+                }
+                heights.sort_by(|a, b| a.total_cmp(b));
+                bodies.push(heights);
+            }
+        }
 
-    fn is_water(&self, map: &AreaMap, i: usize, j: usize) -> bool {
-        let cells = map.cells;
-        self.cells[(j.min(cells - 1) * cells + i.min(cells - 1)) * 4 + 1] != 0
+        let mut levels = vec![f32::NAN; cells * cells];
+        let mut water_cells = std::collections::VecDeque::new();
+        for (cell, &id) in body.iter().enumerate() {
+            if id == usize::MAX {
+                continue;
+            }
+            let heights = &bodies[id];
+            levels[cell] = heights[heights.len() / 2];
+            water_cells.push_back(cell);
+        }
+        while let Some(cell) = water_cells.pop_front() {
+            let i = cell % cells;
+            let j = cell / cells;
+            let level = levels[cell];
+            let mut visit = |x: usize, y: usize, queue: &mut std::collections::VecDeque<usize>| {
+                let target = index(x, y);
+                if levels[target].is_nan() {
+                    levels[target] = level;
+                    queue.push_back(target);
+                }
+            };
+            if i > 0 {
+                visit(i - 1, j, &mut water_cells);
+            }
+            if i + 1 < cells {
+                visit(i + 1, j, &mut water_cells);
+            }
+            if j > 0 {
+                visit(i, j - 1, &mut water_cells);
+            }
+            if j + 1 < cells {
+                visit(i, j + 1, &mut water_cells);
+            }
+        }
+
+        Some(Self {
+            cells: bytes,
+            levels,
+            level,
+        })
     }
 }
 
@@ -235,17 +320,19 @@ fn cell_image(map: &AreaMap, sea: &Sea) -> Image {
     )
 }
 
-/// A grid across the area, lifted to the height of every water cell it covers.
+/// A grid across the area, lifted to the surface level every cell reports.
 ///
-/// Dry cells borrow the sea level instead of their own ground height, so the
-/// surface stays flat right up to the beach instead of climbing the dunes.
+/// Dry cells borrow the level of the nearest water instead of their own ground
+/// height, so the surface stays flat right up to the beach rather than tilting
+/// a lake's shoreline down to the sea's height.
 fn sea_mesh(map: &AreaMap, sea: &Sea) -> Mesh {
     let half = map.half();
     // Run well past the coast so the open sea reaches the haze, not a cut edge.
     let extent = half + 400.0;
     let count = ((extent * 2.0 / STEP).ceil() as usize).max(2);
     let cell = |value: f32| {
-        ((value + half) / crate::game::terrain::CELL_SIZE).floor().max(0.0) as usize
+        (((value + half) / crate::game::terrain::CELL_SIZE).floor().max(0.0) as usize)
+            .min(map.cells - 1)
     };
 
     let mut positions = Vec::with_capacity((count + 1) * (count + 1));
@@ -253,13 +340,10 @@ fn sea_mesh(map: &AreaMap, sea: &Sea) -> Mesh {
         for x in 0..=count {
             let px = -extent + x as f32 * STEP;
             let pz = -extent + z as f32 * STEP;
-            let inside = px.abs() <= half && pz.abs() <= half;
-            let height = if inside && sea.is_water(map, cell(px), cell(pz)) {
-                map.height(px, pz)
-            } else {
-                sea.level
-            };
-            positions.push([px, height + LIFT, pz]);
+            // Past the map the index clamps to the edge cell, which keeps the
+            // open sea at the edge's own level instead of the map's median.
+            let level = sea.levels[cell(pz) * map.cells + cell(px)];
+            positions.push([px, level + LIFT, pz]);
         }
     }
 

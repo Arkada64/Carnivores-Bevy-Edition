@@ -121,8 +121,9 @@ pub fn update(
     let (heading, speed) = climate::wind(&session);
 
     // Clouds drift with the wind the dials show: its heading and strength both
-    // move the noise field.
-    let drift = time.delta_secs() * speed * 0.02;
+    // move the noise field. The drift is in metres of world space, so a force
+    // of ten covers three hundred metres in half a minute at cloud height.
+    let drift = time.delta_secs() * speed * 0.6;
     surface.drift += drift;
     let drift = surface.drift.rem_euclid(1_000.0);
 

@@ -102,14 +102,16 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let fresnel = 0.02 + 0.35 * pow(1.0 - saturate(dot(normal, view_dir)), 5.0);
     colour = mix(colour, vec3<f32>(0.52, 0.63, 0.74), fresnel * 0.5);
 
-    // Foam along the shoreline, moving with the swell.
-    let foam = 1.0 - saturate((depth - 1.0) / 2.5);
+    // Foam along the shoreline, moving with the swell. The distance field only
+    // knows how far the shore is, so a pond is shallow everywhere: keep the
+    // lace to the first metre and a half or a small lake turns white.
+    let foam = 1.0 - saturate(depth / 1.6);
     let lace = 0.65 + 0.35 * sin(world.x * 2.7 + world.y * 1.9 + time * 2.2);
-    colour = mix(colour, vec3<f32>(0.84, 0.88, 0.86), foam * lace * 0.35);
+    colour = mix(colour, vec3<f32>(0.84, 0.88, 0.86), foam * foam * lace * 0.30);
 
     var alpha = mix(0.34, 0.86, saturate(depth / 7.0));
     alpha = max(alpha, fresnel * 0.75);
-    alpha = max(alpha, foam * 0.35);
+    alpha = max(alpha, foam * 0.22);
 
     let fog = saturate((distance - params.fog_start) / max(params.fog_end - params.fog_start, 1.0));
     colour = mix(colour, params.fog_colour.rgb, fog);

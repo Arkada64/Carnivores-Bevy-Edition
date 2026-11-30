@@ -30,7 +30,6 @@ use std::sync::Arc;
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use bevy::render::render_resource::Face;
 
 use crate::game::binocular::Binoculars;
 use crate::game::dino::{self, Model};
@@ -46,8 +45,6 @@ const NEAR_DEPTH: f32 = 96.0 / 128.0;
 /// (`x, y, z -> 2x, 2y, -2z`) and the world is 128 units to the metre, which is
 /// the same 0.015625 the scenery loader applies.
 const MODEL_UNIT: f32 = 2.0 / 128.0;
-/// `dino::Model::pose` is in metres at one centimetre per model unit.
-const POSE_TO_MODEL: f32 = MODEL_UNIT * 100.0;
 /// `Wind.speed` never leaves this range (`AnimateProcesses`).
 const WIND_MIN: f32 = 4.0;
 const WIND_MAX: f32 = 18.0;
@@ -171,9 +168,11 @@ pub fn spawn(
     } else {
         dino::build_texture(&wind)
     });
-    // The CAR is read at one centimetre per model unit; the dials work in the
-    // doubled model units the originals render near models in.
-    let width = width_of(&wind) * POSE_TO_MODEL;
+    // The vane's long axis is its fore-and-aft line, so its size in the frame
+    // is the larger of its two horizontal extents. Measuring only the width
+    // shrank a vane that reads along Z and left it out of scale beside the
+    // compass.
+    let width = footprint(&wind);
     let corners: Vec<usize> = (0..wind.vertices.len()).collect();
     let mesh = meshes.add(dino::build_mesh_part(&wind, &corners));
     commands.spawn((
@@ -200,7 +199,11 @@ fn dial_material(texture: Handle<Image>, keyed: bool) -> StandardMaterial {
         base_color_texture: Some(texture),
         perceptual_roughness: 1.0,
         unlit: true,
-        cull_mode: Some(Face::Front),
+        // Both dials are nearly flat models drawn from above, and the vane's
+        // faces wind the opposite way from the compass's: culling either side
+        // drew it inside out. Showing both faces of a two-sided dial costs
+        // nothing at this size.
+        cull_mode: None,
         depth_bias: DIAL_DEPTH_BIAS,
         alpha_mode: if keyed {
             AlphaMode::Mask(0.5)
@@ -293,15 +296,11 @@ pub fn update(
 
         let animation = dial.model.find_animation(&["wind"]).unwrap_or(0);
         let pose = dial.model.pose(animation, seconds, false);
+        // `pose` is already in metres, the same units the mesh and the
+        // transform's scale are worked out in.
         let positions: Vec<[f32; 3]> = pose
             .iter()
-            .map(|vertex| {
-                [
-                    vertex[0] * POSE_TO_MODEL,
-                    vertex[1] * POSE_TO_MODEL,
-                    -vertex[2] * POSE_TO_MODEL,
-                ]
-            })
+            .map(|vertex| [vertex[0], vertex[1], -vertex[2]])
             .collect();
         if let Some(mut mesh) = meshes.get_mut(&dial.mesh) {
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
@@ -337,17 +336,21 @@ fn place(
     transform.rotation = Quat::from_rotation_y(heading);
 }
 
-/// Width of a CAR model's rest pose, in metres.
-fn width_of(model: &Model) -> f32 {
-    let far = model
-        .vertices
-        .iter()
-        .fold(f32::MIN, |far, vertex| far.max(vertex[0]));
-    let near = model
-        .vertices
-        .iter()
-        .fold(f32::MAX, |near, vertex| near.min(vertex[0]));
-    far - near
+/// How much of the frame a CAR dial takes up: its larger horizontal extent, in
+/// metres, so a vane that reads along Z is sized like one that reads along X.
+fn footprint(model: &Model) -> f32 {
+    let span = |axis: usize| {
+        let far = model
+            .vertices
+            .iter()
+            .fold(f32::MIN, |far, vertex| far.max(vertex[axis]));
+        let near = model
+            .vertices
+            .iter()
+            .fold(f32::MAX, |near, vertex| near.min(vertex[axis]));
+        far - near
+    };
+    span(0).max(span(2))
 }
 
 /// `siRand(n)`: a value between `-n` and `n`.

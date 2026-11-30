@@ -79,15 +79,19 @@ fn cloud_density(p: vec3<f32>) -> f32 {
     let top = params.clouds.y;
     let height = saturate((p.y - base) / max(top - base, 1.0));
     // Flat base, billowing top.
-    let shape = smoothstep(0.0, 0.12, height) * smoothstep(1.0, 0.45, height);
+    let shape = smoothstep(0.0, 0.14, height) * (1.0 - smoothstep(0.55, 1.0, height));
+    // The field is sampled in world space at one scale on every axis, stretched
+    // vertically only enough to make the puffs wider than they are tall. Giving
+    // the slab its own vertical coordinate turned it into a stack of flat
+    // sheets, which drew the clouds as long horizontal smears.
     let heading = params.clouds.z;
     let drift = vec2<f32>(cos(heading), sin(heading)) * params.cloud_shade.w;
-    let q = p * 0.00042 + vec3<f32>(drift.x, height * 1.6, drift.y);
+    let q = vec3<f32>(p.x + drift.x, p.y * 2.2, p.z + drift.y) * 0.0014;
     let n = fbm(q);
     let coverage = params.horizon.w;
     // Clear skies keep only the fattest noise lobes; overcast fills the sky in.
     let threshold = mix(0.66, 0.26, coverage);
-    let body = smoothstep(threshold, threshold + 0.2, n);
+    let body = smoothstep(threshold, threshold + 0.18, n);
     return body * shape * params.sun_colour.w;
 }
 

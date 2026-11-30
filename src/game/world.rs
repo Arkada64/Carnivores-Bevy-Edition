@@ -125,7 +125,11 @@ pub fn teardown(
         commands.entity(entity).despawn();
     }
     commands.remove_resource::<ActiveTerrain>();
-    commands.remove_resource::<animals::Herds>();
+    // The herds outlive the hunt: the menu's own animal (and the behaviour and
+    // animation systems that drive it) need the resource the frame the menu
+    // comes back up, so it is emptied here instead of removed. Removing it
+    // panicked the menu two frames later with "Resource does not exist".
+    commands.insert_resource(animals::Herds::default());
     pause.active = false;
     options.open = false;
     clear.0 = theme::BG;

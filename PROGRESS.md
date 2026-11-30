@@ -5,6 +5,46 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+**Abandoning a hunt no longer takes the game down.** Leaving a hunt for the main menu panicked with
+`Resource does not exist` on a compute-task-pool thread. `world::teardown` removed the `Herds`
+resource, and the menu it hands back to needs it twice over: `menu_scene::setup` takes
+`ResMut<Herds>` to give its own animal a herd, and `animals::behave` / `animals::roam_herds` take
+it while the menu's dinosaur walks around. Removal and the menu's `OnEnter` both run inside the
+same state transition, so the menu came up without it and the next frame's systems failed
+validation. Teardown now empties the resource (`Herds::default()`) instead of removing it. The
+panic was reproduced from `PROBE_ABANDON` before the change and is gone after it, with both runs
+scripted through the same teardown path.
+
+**Water sits at its own body's level, not the map's.** Carnivores 1 stores a lake's surface in the
+height map, so one island holds water at the sea's height and, say, sixty metres up a hill. The
+surface mesh gave every water cell its own height but every dry cell the *median* of all the map's
+water levels, so the triangles that crossed a shoreline sloped from the lake down toward the sea
+and the surface stood up over the bank — the sheet climbing out of the pond.
+`water::Sea::bake` now labels each connected body of water, gives it one level (the middle of its
+own cells, so a stream or a stray cell cannot tilt it), spreads that level to the nearest dry cell,
+and the mesh lifts every vertex to the level of the body nearest it. The surface is flat by
+construction, the open sea past the map edge keeps the edge cell's level, and a hill lake no longer
+pulls the coast up with it. The foam line was also tied to the first 1.5 m of the shore-distance
+field: a pond is shallow in every cell, so it had been drawing as white water throughout.
+
+**Clouds are volumes rather than a stack of sheets.** The raymarched layer sampled its noise with
+the slab's own height as the vertical coordinate — 1.6 noise units across the whole 1,200 m slab
+against one unit per 2,400 m horizontally — which made the field a pile of horizontal layers and
+drew the sky as long smears. The noise is now sampled in world space at one scale on every axis
+with the vertical stretched 2.2 times, so the puffs are wider than they are tall instead of flat,
+and the wind's drift is expressed in metres (about 300 m in half a minute at force ten) instead of
+being added to a coordinate it had no relation to.
+
+**The wind vane was drawn inside out.** Both dials were rendered with front-face culling on the
+assumption that every near model has the winding the weapon models do; the vane's does not, so only
+its back faces survived and the vane read as a flat blue smudge. The dials now draw both faces, and
+the vane takes its size from the larger of its two horizontal extents rather than from its width
+alone, which is what a fore-and-aft model needs to sit beside the compass at the same scale.
+
+**The revolver was checked, not changed.** Ice Age's `PISTOL.CAR` is its revolver art (the port uses
+that file, and it differs from Carnivores 2's), its three clips load, and `ui/weapon/6.png` is the
+Ice Age painting, so the weapon shows its own picture in the hunt setup and its own model in hand.
+
 **Crouching, and why the guns sat farther away.** The port had no crouch. Carnivores and
 Carnivores 2 hold `fkCrouch` and set `kfDown`, which eases `HeadY` from 220 to 110 world units —
 1.72 m down to 0.86 m — at `(60 + distance*5)` units a second, about a fifth of a second each
