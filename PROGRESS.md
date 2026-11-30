@@ -5,6 +5,36 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+**Carnivores attack the way the console's do.** A predator that notices the hunter no longer
+runs straight down the bearing to him. `CheckAfraid` sets `State = 2`, and every `Animate...` in
+the console does something with that beat: the Tyrannosaurus rears into `Tx_see` and screams, a
+raptor jumps on the spot, and only then does either charge. The port now holds the animal for
+0.7 s when a charge begins, turns it to face the hunter, and shows the model's own `jmp` clip or
+its see and scream clips while it does.
+
+The charge itself is the console's. The body is steered by its own heading and only runs once it
+is pointed in — `curspeed *= 2 - 2 * drspd / pi` past a right angle, and its walk phase until the
+bearing is within a radian — so an animal that comes round a corner arcs in instead of sliding at
+the hunter sideways. Long approaches weave (`tgalpha += sin(RealTime / 824) / 2`), which is what
+walks a charging predator round to the hunter's side; a turn of more than 120° taken at a run
+sets `Slide`, and the animal skids on past him while it comes round. Within 3.5 to 5.4 m and
+already aimed, a small predator launches itself: `RAP_JUMP` for 0.45 s, off the ground and along
+the heading it left it with.
+
+Contact is final now, as in the originals: every `Animate...` calls `AddDeadBody` at touching
+distance, which sets `MyHealth = 0` and has the animal start eating. The port ends the hunt on
+the bite — the reach is the species' jaws, 1.4 m plus its model scale — instead of draining a
+health bar over several blows. A predator that is close but off its line pivots where it stands
+rather than orbiting the hunter.
+
+Verified against a scripted Allosaurus placed 13 m behind: it stood through the spotted beat
+while turning 1.4 rad to face the hunter, walked while it was still coming round, ran at 7.5 m/s
+once pointed, weaved in, lunged from 5.0 m to 2.2 m, pivoted and bit — the session's health went
+to zero and the hunt went to its failed report. Screenshots caught the animal in the air
+mid-lunge and on top of the camera at the bite.
+
+## 30 November 2026
+
 **The hunt has Carnivores 2's area map.** `Tab` raises `MENU/MAPFRAME.TGA` centred over the
 hunt — the console's plate, with its 256 x 256 window at (11, 23) — a picture of the area under
 it, and a green ring on the hunter's place. The console never blitted a painted map:

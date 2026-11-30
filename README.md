@@ -43,6 +43,9 @@ Working today:
 - Animals with the games' own models and vertex animation: herds, wandering, grazing and
   resting behaviour, and the originals' perception test (sight, smell, hearing, wind) driven
   by the `DinoInfo` numbers.
+- The originals' attacks: a predator that spots you stops to rear, scream or jump, then charges
+  on its own heading — weaving in, skidding past a hard turn, lunging the last few metres — and
+  its bite ends the hunt, as one touch does in the console.
 - The original weapon handling — raise, fire and lower with first-person view models aimed
   down the sights — plus the ammo strip, health bar and footsteps.
 - Carnivores 2's binoculars: its own `BINOCUL.3DF` plate, the `BinocularPower` zoom from 1.5

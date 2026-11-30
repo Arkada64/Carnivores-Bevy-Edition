@@ -24,7 +24,7 @@ pub enum Activity {
     Wander,
     /// Running away from the hunter.
     Flee,
-    /// Closing on the hunter; stops at attack distance for now.
+    /// Closing on the hunter to bite him: turns, runs, skids and leaps.
     Charge,
     /// Cruising between crossing points on the wing.
     Fly,
@@ -80,6 +80,16 @@ const SENSITIVITY: f32 = 1.0;
 const HEARD_ALARM: f32 = 12.0;
 /// An animal that has started to charge gives up past this distance.
 const CHARGE_RANGE: f32 = 25.0;
+/// Seconds a predator stands and faces the hunter when it first notices him:
+/// `State = 2` in the console, where the T-Rex sees or screams and the raptor
+/// jumps on the spot before either charge begins.
+const SPOTTED: f32 = 0.7;
+/// Seconds a lunge carries the animal: `RAP_JUMP`, `VEL_JUMP`, `Allo_jmp`.
+const LEAP_TIME: f32 = 0.45;
+/// Seconds of skid after a hard turn, `Slide` in the console.
+const SLIDE_TIME: f32 = 0.45;
+/// Height of the hunter's eye above his feet.
+const EYE_HEIGHT: f32 = 1.7;
 
 /// `TraceLook`: whether the ground itself breaks the line of sight.
 pub(super) fn sight_blocked(height: &dyn Fn(f32, f32) -> f32, from: Vec3, to: Vec3) -> bool {
@@ -125,8 +135,16 @@ pub struct Animal {
     pub flight: Option<Flight>,
     /// 0 = calm, 1 = fully alert. Grows with sight, proximity and gunfire.
     pub alert: f32,
-    /// Seconds until this animal can strike again.
+    /// Seconds until this animal can lunge again.
     pub attack_in: f32,
+    /// Seconds left standing and facing a hunter it has just noticed.
+    pub spotted: f32,
+    /// Seconds left of a lunge, which carries it along its heading.
+    pub leap: f32,
+    /// Seconds left of a skid: a hard turn taken at a run keeps its momentum.
+    pub slide: f32,
+    /// The direction that skid is carrying it in.
+    pub slide_dir: Vec2,
     /// Counts down while the animal topples over; it despawns at zero. A body
     /// the transport is coming for gets a long count so it stays put.
     pub dead: Option<f32>,
@@ -177,6 +195,10 @@ impl Animal {
             }),
             alert: 0.0,
             attack_in: 0.0,
+            spotted: 0.0,
+            leap: 0.0,
+            slide: 0.0,
+            slide_dir: Vec2::ZERO,
             dead: None,
             fallen: 0.0,
         }
@@ -673,6 +695,17 @@ fn animation_for(model: &Model, animal: &Animal, elapsed: f32) -> usize {
             .or_else(|| model.find_animation(keys))
             .unwrap_or(0);
     }
+    // `State = 2` and `RAP_JUMP`: a predator that has just spotted the hunter
+    // rears, screams or jumps on the spot, and a small one leaps at him.
+    if animal.spotted > 0.0 || animal.leap > 0.0 {
+        if let Some(index) = model
+            .find_animation(&["jmp"])
+            .or_else(|| model.find_animation(&["scr", "scream", "see", "sml"]))
+        {
+            return index;
+        }
+        return calm_clip(model);
+    }
     // An animal that is not actually moving is standing, whatever its activity
     // says. `Idle` always is; `Wander` is only a stride while ground is being
     // covered, so a dino stopped short of its slot, or held at the water's edge,
@@ -1026,38 +1059,103 @@ pub fn behave(
         };
 
         if next != animal.activity {
+            let charging = next == Activity::Charge && animal.activity != Activity::Charge;
             animal.activity = next;
             animal.state_age = 0.0;
+            animal.leap = 0.0;
+            animal.slide = 0.0;
+            if charging {
+                animal.spotted = SPOTTED;
+            }
         } else {
             animal.state_age += dt;
         }
 
-        // A carnivore at attack range strikes on a short cooldown. This is the
-        // hook for richer attacks (knockback, bleeding) later.
+        // A charger that gets to the hunter kills him outright. Every
+        // `Animate...` in the console calls `AddDeadBody` at touching distance,
+        // which sets `MyHealth = 0` and leaves the animal eating: there is no
+        // trading of blows, one bite is the hunt. Harmless species never charge.
         animal.attack_in = (animal.attack_in - dt).max(0.0);
+        animal.spotted = (animal.spotted - dt).max(0.0);
+        animal.leap = (animal.leap - dt).max(0.0);
+        animal.slide = (animal.slide - dt).max(0.0);
         if animal.activity == Activity::Charge
-            && distance < 3.4 * animal.scale + 1.4
-            && animal.attack_in <= 0.0
+            && animal.spotted <= 0.0
+            && to_player.xz().length() < bite_reach(animal.scale)
+            // The camera is the hunter's eye, 1.7 m above his feet: the
+            // console compared `PlayerY`, which is where he stands.
+            && (player_pos.y - position.y - EYE_HEIGHT).abs() < 1.2 + animal.scale
         {
-            let damage = match content::SPECIES[animal.species].danger {
-                content::Danger::Harmless => 0.0,
-                content::Danger::DangerousIfWounded => 9.0,
-                content::Danger::ExtremelyDangerous => 16.0,
-            };
-            if damage > 0.0 {
-                session.health = (session.health - damage).max(0.0);
-                session.hit_flash = 0.5;
-                animal.attack_in = 1.3;
-            }
+            session.health = 0.0;
+            session.hit_flash = 0.8;
         }
 
         let mut direction = Vec3::ZERO;
         let mut speed = 0.0;
+        let mut aim = None;
         match animal.activity {
             Activity::Charge => {
-                if distance > 3.4 * animal.scale {
-                    direction = to_player.normalize_or_zero();
+                // `AnimateRaptor` and `AnimateTRex` steer the body with its own
+                // heading, not down the bearing to the hunter: the animal turns,
+                // then runs, so its charge arcs in and can overshoot instead of
+                // sliding sideways while its legs point elsewhere.
+                let flat = Vec3::new(to_player.x, 0.0, to_player.z).normalize_or_zero();
+                let mut want = (-flat.x).atan2(-flat.z);
+                if animal.spotted > 0.0 {
+                    // `State = 2`: it has just noticed him, so it stands and
+                    // comes round to face him (the see, scream or jump plays).
+                } else if animal.slide > 0.0 {
+                    direction = Vec3::new(animal.slide_dir.x, 0.0, animal.slide_dir.y);
+                    speed = behaviour.run_speed * 0.55;
+                } else if animal.leap > 0.0 {
+                    // `RAP_JUMP`: the lunge keeps the heading it left the ground
+                    // with, and `SKIPROT` holds the body from turning.
+                    direction = forward;
                     speed = behaviour.run_speed;
+                } else {
+                    // `tgalpha += sin(RealTime / 824) / 2`: a predator that
+                    // starts its run from far out weaves on the way in, which is
+                    // what walks it around to the hunter's side.
+                    let small = animal.scale < 1.0;
+                    if distance > if small { 6.4 } else { 22.0 } {
+                        let weave = if small { 0.5 } else { 1.0 / 6.0 };
+                        want += (time.elapsed_secs() / 0.824).sin() * weave;
+                    }
+                    let error = ((want - animal.heading + PI).rem_euclid(TAU) - PI).abs();
+                    // `curspeed *= 2 - 2 * drspd / pi` past a right angle, and
+                    // its walk phase until it is pointed within a radian.
+                    let factor = (2.0 - 2.0 * error / PI).clamp(0.0, 1.0);
+                    // Close in, a predator that is off its line comes round on
+                    // the spot: walking on would orbit the hunter for ever.
+                    let close = distance < bite_reach(animal.scale) + 0.8;
+                    speed = if close && error > 0.7 {
+                        0.0
+                    } else if error < 1.0 {
+                        behaviour.run_speed * factor
+                    } else {
+                        behaviour.run_speed * 0.357
+                    };
+                    direction = forward;
+                    // `Slide`: a hard turn taken at a run skids the animal on
+                    // past the hunter while it comes round.
+                    if animal.gait > behaviour.run_speed * 0.5 && error > TAU / 3.0 {
+                        animal.slide = SLIDE_TIME;
+                        animal.slide_dir = forward.xz();
+                    }
+                    // `pdist < 1324 * scale && pdist > 900 * scale` with the
+                    // body already pointed at him: a small predator launches
+                    // itself the last few metres.
+                    if small
+                        && animal.attack_in <= 0.0
+                        && (3.4..5.4).contains(&distance)
+                        && error < 0.25
+                    {
+                        animal.leap = LEAP_TIME;
+                        animal.attack_in = 2.5;
+                    }
+                }
+                if animal.leap <= 0.0 {
+                    aim = Some(want);
                 }
             }
             Activity::Flee => {
@@ -1074,15 +1172,20 @@ pub fn behave(
             Activity::Idle | Activity::Fly => {}
         }
 
-        let facing = if animal.activity == Activity::Charge {
-            let dir = to_player.normalize_or_zero();
-            (-dir.x).atan2(-dir.z)
-        } else if direction != Vec3::ZERO {
-            (-direction.x).atan2(-direction.z)
+        let facing = aim.unwrap_or_else(|| {
+            if direction != Vec3::ZERO {
+                (-direction.x).atan2(-direction.z)
+            } else {
+                animal.heading
+            }
+        });
+        // A charging predator comes round heavily, a walking one turns freely.
+        let turn_rate = if animal.activity == Activity::Charge {
+            2.2
         } else {
-            animal.heading
+            3.5
         };
-        animal.heading = turn_towards(animal.heading, facing, 3.5, dt);
+        animal.heading = turn_towards(animal.heading, facing, turn_rate, dt);
 
         if direction != Vec3::ZERO && speed > 0.0 {
             let step = direction * speed * dt;
@@ -1104,9 +1207,16 @@ pub fn behave(
             }
             animal.walk += dt * speed * 2.2;
             let bob = animal.walk.sin().abs() * 0.05 * animal.scale;
+            // A lunge leaves the ground: `RAP_JUMP` rises and comes down over
+            // the distance the animal carries.
+            let lift = if animal.leap > 0.0 {
+                (PI * (1.0 - animal.leap / LEAP_TIME)).sin() * 0.9 * animal.scale
+            } else {
+                0.0
+            };
             transform.translation = Vec3::new(
                 next_position.x,
-                height(next_position.x, next_position.z) + bob + animal.altitude,
+                height(next_position.x, next_position.z) + bob + lift + animal.altitude,
                 next_position.z,
             );
         } else if animal.activity == Activity::Idle {
@@ -1201,6 +1311,14 @@ fn weapon_noise(weapon: usize) -> f32 {
         5 => 230.0, // Rifle
         _ => 190.0, // Revolver
     }
+}
+
+/// How far a predator's jaws reach from the middle of its body: `RAP_EAT` is
+/// checked at 256 units (1 m) from a point a head's length ahead of the body,
+/// and a T-Rex bites from 380 (1.5 m). Scaled so a small raptor and the two
+/// tonne Tyrannosaurus both bite where their jaws are.
+fn bite_reach(scale: f32) -> f32 {
+    1.4 + scale
 }
 
 fn turn_towards(current: f32, target: f32, rate: f32, dt: f32) -> f32 {

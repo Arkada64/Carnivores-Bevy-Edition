@@ -1,5 +1,19 @@
 # TODO
 
+## The attack (30 November)
+
+- [x] A predator that spots the hunter stops, turns and shows its own see, scream or jump
+      before charging; charges along its own heading with the console's speed and weave; skids
+      past a hard turn; lunges the last few metres. Its bite ends the hunt.
+- [ ] The kill is not played out: the console drops the hunter's body (`AddDeadBody`, `HUNT_EAT`),
+      turns the view to it through `DemoPoint` and has the animal eat before the report. The port
+      goes straight to the failed-hunt screen.
+- [ ] A predator that loses the hunter wanders off; the console's `State` also has it circle the
+      last place it saw him while `AfraidTime` runs down.
+- [ ] The bite's height test uses the camera at 1.7 m where the console used the hunter's feet,
+      so a hunter on a steep slope is bitten from slightly further above or below than he should
+      be.
+
 ## The area map (30 November)
 
 - [x] `Tab` raises Carnivores 2's `MENU/MAPFRAME.TGA` with a picture built from the area's
