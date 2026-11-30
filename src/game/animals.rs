@@ -127,8 +127,11 @@ pub struct Animal {
     pub alert: f32,
     /// Seconds until this animal can strike again.
     pub attack_in: f32,
-    /// Counts down while the animal topples over; it despawns at zero.
+    /// Counts down while the animal topples over; it despawns at zero. A body
+    /// the transport is coming for gets a long count so it stays put.
     pub dead: Option<f32>,
+    /// Seconds since it fell, which is what the topple is paced by.
+    pub fallen: f32,
 }
 
 impl Animal {
@@ -175,6 +178,7 @@ impl Animal {
             alert: 0.0,
             attack_in: 0.0,
             dead: None,
+            fallen: 0.0,
         }
     }
 }
@@ -890,7 +894,8 @@ pub fn behave(
         if let Some(remaining) = animal.dead {
             let remaining = (remaining - dt).max(0.0);
             animal.dead = Some(remaining);
-            let roll = ((1.1 - remaining) / 1.1).clamp(0.0, 1.0) * FRAC_PI_2;
+            animal.fallen += dt;
+            let roll = (animal.fallen / 1.1).clamp(0.0, 1.0) * FRAC_PI_2;
             transform.rotation =
                 Quat::from_rotation_y(animal.heading)
                     * Quat::from_rotation_z(roll);

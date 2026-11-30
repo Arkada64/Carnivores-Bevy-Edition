@@ -32,6 +32,22 @@
       `import_assets`; portraits, land pictures, ammo icons and button plates
       come from an export that lives outside the source-only repository.
 
+## The transport (30 November)
+
+- [x] A kill on dry land is collected by `Ship2a`; the body waits for it instead of
+      being carted off.
+- [ ] The hull flies a straight line from its standoff to the carcass, as the
+      console's `DeltaFunc` on `Ship.pos.y` did, so a kill in a valley can put it
+      through a ridge on the way in.
+- [ ] Its sounds are mixed flat: the port has no spatial audio, so the jet does not
+      pan as the hull crosses. `AddVoice3d` in the console did.
+- [ ] The console files the trophy and its score at the kill (`AddShipTask`) and shows
+      a `TrophyTime` note for twenty seconds; the port scores the kill but has no
+      records or notice yet.
+- [ ] The binos and the calls still work while a body is being collected, but nothing
+      stops the hunter shooting a second animal during the lift: the queue holds it
+      and the next hull is called when this one is home.
+
 ## Hunt setup (30 November)
 
 - [ ] Radar is in the console's equipment column (-30%) but the port has no

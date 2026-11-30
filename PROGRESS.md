@@ -5,6 +5,24 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+## 30 November 2026
+
+**The transport comes out to collect a kill.** A hunted animal that drops to a bullet now stays
+where it fell until `Ship2a` arrives: the hull is called at the shot (`AddShipTask`), starts ninety
+metres off on whichever side of the hunter is inside the map (`InitShip`), crosses at the console's
+`speed 24` — 5.86 m/s, some seventeen seconds — hovers, spools its winch animation out, reels it
+back with the body on the hook, and carries it home before removing it, which is
+`RemoveCharacter(Ship.cindex)`. A tranquilized body is never called for, as the console's `!Tranq`
+test has it. The hull, its single 21-frame winch clip and its six cues are the original CAR's:
+`Jet3` looping under way, `Transporter4` on the winch, `Jetengineson3-3` leaving, and the three
+`Shipvoice` lines for the acknowledgement and the two ends of the lift — which meant teaching the
+CAR reader the sound blocks `LoadCharacterInfo` reads after the animations.
+
+Verified from a scripted hunt: the ship spawned 90 m out and closed to the carcass, the body rose
+from 6.69 m to 10.3 m through the winch, then rode home 6.5 m under the hull, and the animal entity
+was gone when the hull reached its standoff; screenshots caught the platform hanging over the body
+and the Stegosaurus winched up under it, clear of the ground-circle.
+
 **A dinosaur no longer walks on the spot.** The animation picked its clip from the activity alone,
 so an animal whose herd had stopped kept the walk cycle while its feet stayed put. Two things made
 that common: `behave` kept an animal on `Wander` until it was 1.2 m from its slot, but its walk

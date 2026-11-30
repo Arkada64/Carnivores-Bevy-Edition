@@ -49,6 +49,8 @@ Working today:
   to 3.0, and the `ScanLifeForms` readout of whatever is in the reticle; and its dinosaur
   calls, which turn an animal of the called species towards you and spook the rest.
 - Per-area ambience: each island's own loop and its scatter sounds.
+- The DinoHunt transport: a kill on dry land calls `Ship2a` in from ninety metres out, and it
+  winches the body up and carries it home, with the hull's own jet, winch and voice cues.
 - Menus painted from the games' art: a live 3D main menu over a real island, where the
   dinosaur walks and idles on the game's own animal AI; a hunt setup screen in the Carnivores 2
   console's arrangement, drawn for widescreen; options, credits, pause, the trophy room and the
@@ -59,9 +61,9 @@ Still open:
 
 - The trophy room's scoring port, and the rest of the original HUD art (the weapon
   paintings and the ammo strip) instead of code-drawn frames.
-- The Carnivores 2 console's dawn/day/night, tranquilizer and observer mode, and its
-  equipment column — currently painted but not wired to anything. (The day cycle itself is
-  in: only the console's buttons that would pick the hour are not.)
+- The Carnivores 2 console's radar accessory, which needs the area map first, and the
+  night-vision view its night hunts use. Its dawn/day/night switch, tranquilizer, observer
+  mode and the rest of the equipment column are wired into the hunt.
 - Multiplayer, and a licence for the source.
 
 `PROGRESS.md` is the running record of what has been done and when. `TODO.md` is the backlog,

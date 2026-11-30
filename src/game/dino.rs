@@ -48,6 +48,9 @@ pub struct Model {
     pub texture_width: u32,
     pub texture_height: u32,
     pub animations: Vec<Animation>,
+    /// The CAR's sound effects, by name, as 16-bit PCM: `LoadCharacterInfo`
+    /// stores them after the animations and the console plays them by index.
+    pub sounds: Vec<(String, Vec<u8>)>,
     pub height: f32,
     /// One entry per triangle corner: the original draws these faces at 44 %
     /// alpha (`sfTransparent`, blended instead of textured).
@@ -205,7 +208,7 @@ fn parse(data: &[u8]) -> Result<Model, String> {
         return Err("truncated CAR header".to_string());
     }
     let animations = u32_at(data, 0x20)? as usize;
-    let textures = u32_at(data, 0x24)? as usize;
+    let sounds = u32_at(data, 0x24)? as usize;
     let vertex_count = u32_at(data, 0x28)? as usize;
     let face_count = u32_at(data, 0x2C)? as usize;
     let texture_size = u32_at(data, 0x30)? as usize;
@@ -333,9 +336,26 @@ fn parse(data: &[u8]) -> Result<Model, String> {
         });
     }
 
-    // Sound blocks follow the animations; only their presence is validated so a
-    // truncated trailing block does not discard a perfectly good model.
-    let _ = textures;
+    // Sound blocks follow the animations: a 32-byte name, a byte length and
+    // that much PCM. A truncated tail is dropped rather than discarding a
+    // perfectly good model — only the transport's cues are read from here.
+    let mut clips_sound = Vec::new();
+    for _ in 0..sounds {
+        let Some(header) = data.get(position..position + 36) else {
+            break;
+        };
+        let name = String::from_utf8_lossy(&header[..32])
+            .trim_end_matches('\0')
+            .trim()
+            .to_string();
+        let length =
+            u32::from_le_bytes([header[32], header[33], header[34], header[35]]) as usize;
+        let Some(pcm) = data.get(position + 36..position + 36 + length) else {
+            break;
+        };
+        clips_sound.push((name, pcm.to_vec()));
+        position += 36 + length;
+    }
 
     if vertices.is_empty() || texture_height == 0 {
         return Err("model has no drawable geometry".to_string());
@@ -350,6 +370,7 @@ fn parse(data: &[u8]) -> Result<Model, String> {
         texture_width: width as u32,
         texture_height,
         animations: clips,
+        sounds: clips_sound,
         height,
         transparent,
         cutout,

@@ -53,11 +53,13 @@ pub fn setup(
     mut pause: ResMut<Pause>,
     mut options: ResMut<OptionsMenu>,
     mut calls: ResMut<crate::game::calls::Calls>,
+    mut ships: ResMut<crate::game::ship::ShipQueue>,
     mut climate: ResMut<Climate>,
     mut clear: ResMut<ClearColor>,
     mut camera: Query<(Entity, &mut Transform), With<Player>>,
 ) {
     *calls = crate::game::calls::Calls::default();
+    *ships = crate::game::ship::ShipQueue::default();
     session.health = crate::game::MAX_HEALTH;
     // Equipment and the hunt's own rules, as the console applies them: a double
     // load doubles every weapon's clip, and Observer Mode issues no weapon at

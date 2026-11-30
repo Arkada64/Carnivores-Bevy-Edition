@@ -7,6 +7,7 @@ use crate::content;
 use crate::game::animals::Animal;
 use crate::game::binocular::Binoculars;
 use crate::game::terrain::ActiveTerrain;
+use crate::game::ship;
 use crate::game::weapon;
 use crate::game::world;
 use crate::game::{HuntSession, OptionsMenu, Pause};
@@ -15,6 +16,9 @@ use crate::states::HuntSelection;
 
 /// How far a shot can connect, in metres.
 const RANGE: f32 = 320.0;
+/// How long a body waits for the transport before it is cleared anyway. The
+/// ship takes a minute at most; this only covers a model that will not load.
+const WAITING_FOR_SHIP: f32 = 600.0;
 /// Damage multiplier for each weapon in `content::WEAPONS`.
 const WEAPON_POWER: [f32; 7] = [1.6, 1.2, 2.5, 0.9, 2.0, 2.0, 0.9];
 
@@ -344,6 +348,7 @@ pub fn weapon(
     options: Res<OptionsMenu>,
     selection: Res<HuntSelection>,
     mut session: ResMut<HuntSession>,
+    mut ships: ResMut<ship::ShipQueue>,
     camera: Query<&Transform, With<Player>>,
     mut animals: Query<(Entity, &mut Animal, &Transform)>,
     mut commands: Commands,
@@ -458,20 +463,27 @@ pub fn weapon(
     session.hit_flash = 0.35;
     let damage = WEAPON_POWER[selection.weapon] * if on_head { 2.0 } else { 1.0 };
 
-    for (entity, mut animal, _) in &mut animals {
+    for (entity, mut animal, transform) in &mut animals {
         if entity != target {
             continue;
         }
         animal.health -= damage;
         animal.alert = 1.0;
         if animal.health <= 0.0 && animal.dead.is_none() {
-            // A tranquilizer round puts the animal down where it stands and
-            // leaves it there; a bullet is carted off once it has fallen
-            // (`AddShipTask` skips the ship when `Tranq` is on).
-            animal.dead = Some(if session.tranq { 45.0 } else { 1.1 });
             // Ambient wildlife dies, but it is not quarry: no kill, no score.
             let points = content::SPECIES[animal.species].points;
-            if points > 0 && !session.observer {
+            let quarry = points > 0 && !session.observer;
+            // `AddShipTask`: the transport is called for quarry that fell to a
+            // bullet, and never for a tranquilized animal. Such a body waits
+            // where it fell until the ship has it aboard; everything else is
+            // carted off after the fall.
+            if quarry && !session.tranq {
+                ship::collect(&mut ships, entity, transform.translation);
+                animal.dead = Some(WAITING_FOR_SHIP);
+            } else {
+                animal.dead = Some(if session.tranq { 45.0 } else { 1.1 });
+            }
+            if quarry {
                 session.kills += 1;
                 // `Game.cpp`: a head hit doubles, the tranquilizer adds a
                 // quarter, every accessory takes its own percentage off.
