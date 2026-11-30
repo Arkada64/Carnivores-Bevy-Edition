@@ -1,0 +1,19 @@
+[package]
+name = "open-carnivores"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+
+[dependencies]
+bevy = { version = "0.20.1", features = ["wav"] }
+# Used by the asset tools (src/bin/isextract.rs, src/bin/import_assets.rs).
+flate2 = "1"
+md-5 = "0.10"
+image = { version = "0.25", default-features = false, features = ["tga", "png"] }
+
+# A little optimization in debug builds keeps the game playable while iterating.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

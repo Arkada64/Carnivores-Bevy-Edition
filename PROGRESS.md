@@ -1,0 +1,235 @@
+# Progress
+
+A running record of the port, newest first. `README.md` says what the project is and where it
+stands; this file says what changed and when. `TODO.md` holds the backlog.
+
+## 30 November 2026
+
+**Crouching, and why the guns sat farther away.** The port had no crouch. Carnivores and
+Carnivores 2 hold `fkCrouch` and set `kfDown`, which eases `HeadY` from 220 to 110 world units —
+1.72 m down to 0.86 m — at `(60 + distance*5)` units a second, about a fifth of a second each
+way; Ice Age made the same thing a toggle (`ToggleCrouchMode`, `CrouchMode`). `player::movement`
+now runs the held version on Ctrl and refuses the run while crouched, as
+`if (RunMode && HeadY == 220 && Weapon.state == 0)` does. Head height is a live value, so the
+bob, the ground snap and the shot origin all follow it, and the weapon drops with the view
+because it hangs off the camera.
+
+The guns were sitting farther from the eye than the originals put them, and the cause is the
+projection rather than the models. All three games draw the near model at `(0, wpshy, wpshz)`,
+and `wpshy`/`wpshz` are zero in C1, C2 and Ice Age — only a debug key moves them — so the weapon
+ships at the camera origin and the field of view alone frames it. `CameraW = VideoCX * 1.25` is a
+horizontal half-tangent of 1/1.25, so their horizontal field is 2*atan(0.8) = 77.3 degrees; with
+`CameraH = CameraW` on a 4:3 frame their vertical field is 2*atan(0.6) = 61.9 degrees. Bevy's
+perspective `fov` is the vertical angle, and the port had been given 77 degrees as its default —
+the originals' *horizontal* figure used vertically. At 16:9 that framed 109 degrees across
+against the originals' 93.8, and every model came out smaller: the shotgun spans 0.755 of the
+pixels at 77 degrees that it does at 61.9. `Settings::fov` now defaults to 61.93 and the slider
+reaches down to 55 degrees.
+
+**Hunt setup is a screen of the port's own again.** The 4:3 `MENU2.TGA` console is gone. The
+screen is now built for 16:9 in the port's leather-and-brass palette, laid over its painted
+planning table (`ui/menu/hunt.png`): a header with the DinoHunt stamp, the framed photo of
+whatever the focused column is pointing at, a dossier sheet beside it with the name, data line
+and description and a pinned "hunt brief" listing location, target and weapon, the three choice
+columns underneath as bordered panels whose edge lights in brass while it is the focused one,
+and the carved BACK/HUNT plates with the running summary between them. The arrangement is the
+Carnivores 2 console's — photo, info panel, three columns, corner plates, click sound — but
+drawn for a wide window instead of letterboxed, with selections lit directly: chosen rows take
+a brass wash, hovered ones a pale one, and the photo frame shaped to whatever it holds so
+nothing is letterboxed inside it. Dinosaur data lines now carry the games' weights (0.30 T for
+a Ceratosaurus).
+
+**Terrain chunks, and what the frame actually costs.** The ground of an area used to be one
+mesh: on a 1024-cell map that is 2,097,152 triangles and 1,051,000 vertices handed to the
+renderer every frame, all of it drawn even when it is behind the hunter, because a single mesh
+has a single set of bounds. `terrain::build_terrain_chunks` now cuts it into 64-cell squares —
+256 chunks on a Carnivores 2 or Ice Age map, 64 on a Carnivores 1 map — each its own entity with
+its own bounds, so the frustum drops whatever is out of view. The build got faster too: AREA2's
+mesh takes 247 ms instead of 380 ms, because each chunk builds a small vertex table instead of
+one million-entry table.
+
+Measured before and after on Ravaren's Bridge at 1280×720 with vsync off: 12.25 ms against
+12.22 ms in a dev build. That is not the chunking failing, it is the frame: the dev build costs
+the same at 640×360 (12.31 ms) as at 1920×1080 (12.15 ms), the same with the sun's shadow maps
+off (12.16 ms), and only 0.7 ms less looking straight down with almost no sky in frame. It is
+CPU-bound, so the release build is the one that matters: 5.69 ms (176 fps) at 1280×720, 8.51 ms
+(117 fps) at 1920×1080, 4.01 ms looking down, 4.43 ms on a Carnivores 1 island. There the frame
+is fill-bound — the sky's cloud march alone is ~1.7 ms at 720p — and no terrain-vertex term
+shows up either. The chunks stay because they are what makes chunk-level LOD possible, and
+because the culling removes ground that a single mesh forces the GPU to keep, but the honest
+note is that the number did not move.
+
+**Ravaren's Bridge, and every other building.** The bridge on Ice Age's Ravaren's Bridge was
+missing its deck: two trestle towers stood over the ravine with a span floating between them.
+The cause was a rule the port had invented — `spawn_scenery` skipped any prop whose map cell was
+water, on the reasoning that "the originals never put a plant or a rock in the sea". Nothing in
+the originals does that: `_RenderObject` draws whatever `OMap[y][x]` holds, and objects over
+water are placed on purpose — a bridge deck is a run of plank cells across a river, and C2's
+piers and wrecks stand in the sea. The filter is gone, and the deck is back.
+
+Two neighbouring details were checked against the released source while there. Hunts now start
+on the area's own landing cells: `CreateTMap` collects the cells flagged 254 in the object map
+into `LandingList`, and `PlaceHunter` drops the hunter on one of them (`timeGetTime() %
+LandingList.PCount`). Those cells are the ones the authors left clear, so a hunt can no longer
+open inside a building or under the bridge it was spawned beneath. And `build_props`' height
+rule is right as it stood: the .MAP's object height map (`HMapO`) is authored only for
+`ofPLACEUSER` objects — checked against AREA2.MAP, where it is zero for every tree and grass
+cell and set for the bridge's planks — and objects with `ofPLACEGROUND` take their height from
+the ground.
+
+A sweep of all sixteen areas confirms the fix is general: for every model, the port now places
+exactly as many instances as its object map has cells (0 Dinosaur Walls, temples, huts or
+planks missing anywhere). Checked by rendering Ravaren's Bridge whole across the ravine, C1's
+Ancient Temple, and C2's Fort Ciskin wall and huts; model textures were also dumped and checked
+against the originals' art (the wall's rock noise and the Dinosaur Wall's vine cut-out are the
+original textures, not a decoding error).
+
+**Sky, weather and a day cycle.** The originals have one fixed sky per island: `RenderSkyPlane`
+lays a gradient behind the world, `RenderSun` hangs a sun model on it, and the area's 256²
+cloud sheet is the only cloud there is. The port had that sheet projected onto a cubemap. It is
+now drawn by a shader (`assets/shaders/sky.wesl`, `src/game/sky.rs`): a 4 km dome around the
+camera carries the gradient from zenith to horizon, the sun's disc with its bloom, the moon, and
+stars that only come out as the light goes. The clouds are a slab marched between 900 m and
+2,100 m — twenty-six steps of four-octave value noise, plus a four-step march towards the sun
+for lit tops, dark bases and silver linings; the noise threshold moves with the weather, from
+sparse lobes under a clear sky to a filled one in a storm. The menu keeps its cubemap, since it
+is not a hunt.
+
+`src/game/climate.rs` puts a clock under it: a hunt opens at 09:30 and a full day takes twenty
+real minutes. Night, dawn, day, dusk and night are keyframed zenith/horizon/sun colours, and the
+island's own colour from `Atmosphere::from_sky` pulls the horizon a quarter of the way towards it
+and the zenith a tenth, so each area still reads as its original art. Five weather presets —
+clear, overcast, rain, snow and storm — start rolling every 140 to 340 seconds and ease in over
+about seven; each moves the cloud cover and density, the draw distance (1,150 m down to 345 m in
+a storm), the strength of the sun and how hard it rains or snows. The key light now follows the
+sun's elevation, keeps a warm twilight glow until the sun is 0.28 below the horizon, and becomes
+cold moonlight after that; the fill light and the ambient light follow it, and so does the haze
+colour on the camera.
+
+Precipitation is `assets/shaders/weather.wesl`: a quad held inside the near plane, sized to the
+lens each frame so it survives the optic and binocular zoom, drawing three layers of rain
+streaks slanted by the wind the dials show, or snowflakes that sway as they fall. It is drawn
+with a 4,000 depth bias so the weather stays in front of everything, and hidden when the sky is
+dry. The sea's glint moved with the sun too: `WaterParams` now carries the light direction and
+strength from the climate, so the highlight crosses the water through the day instead of sitting
+where the old fixed key light put it.
+
+Checked by rendering the same island at dawn, morning, noon, dusk and night, and at noon under
+rain, storm and snow.
+
+**Binoculars and dinosaur calls.** Both are C2's, ported from the released source.
+`ToggleBinocular` hangs `BINOCUL.3DF` in front of the eye as a near model: its
+black surround and interior are `sfOpacity`/`sfTransparent` faces, keyed out so
+the zoomed world shows through the window with only the metal frame and the
+green reticle left. `BinocularPower` starts at 2.5 and is held between 1.5 and
+3.0 by the numeric keypad's `+` and `-` (`power * TimeDt / 4000` a frame); the
+whole projection is divided by it (`CameraW *= BinocularPower`), the weapon has
+to be down to open them and `HideWeapon` closes them when it comes up, and the
+wind indicator and compass are skipped while they are out. `ScanLifeForms` is
+ported with them: the nearest animal inside a 0.15 cone of the view axis with
+the ground not in the way is read out beside the reticle — its name, its weight
+from the games' `Mass` tables (now in `content::Species`) and its range.
+
+The call device is `MakeCall`/`ChangeCall`: `V` shows the selected call's icon
+for `ChCallTime` (2.048 s) and cycles on each press while it is up, `C` sounds
+it — one of the species' three `CALL%d_A/B/C.WAV` samples at full volume, then
+`CallLockTime` holds it for three seconds. A predator's call scatters the
+harmless wildlife for ten to fifteen seconds; a call of an animal's own species
+turns the calm ones within `ctViewR * 400` towards the hunter, and one of them
+answers two to four seconds later. Icons and samples are C2's own, numbered by
+its dinosaur table, so the two species only Carnivores carries have no call.
+
+**The sniper rifle does not zoom.** Both games' source is explicit: the optic is
+`if (OPTICMODE) { CameraW *= 3.0f; CameraH *= 3.0f; }` — a fixed three-power
+magnification with no key and no power variable anywhere in either `Hunt2.cpp`.
+The only zoom in C2 or Ice Age is the binoculars' `BinocularPower`. The port's
+scope already reproduces the fixed factor with `OPTIC_HALF_WIDTH_TANGENT`, so
+it is unchanged.
+
+**Ice Age's revolver is in the armoury.** The hunt console offers a seventh
+weapon beside Carnivores 2's handguns: Carnivores: Ice Age's own `PISTOL.CAR`,
+its handgun repainted for the ice hunter in blue steel with a fur-trimmed glove.
+Ice Age reuses C2's pistol rig exactly — 460 vertices, the same four animations
+(`Pl2_get` 9f@20, `Pl2_fire` 6f@20, `Pl2_put` 7f@20) — so the timings are the
+same, but the model, the texture and the painting behind the console's photo
+panel are Ice Age's. Its three sounds are byte-for-byte the samples C2 ships, so
+they play from the existing audio, and its ammo icon (`BULLET1.TGA`) is the same
+image. The loadout is Ice Age's: eight rounds, pistol-grade damage, and a report
+that scatters plant eaters and calls carnivores in.
+
+**Wind indicator and compass are the originals' own models.** The code-drawn
+`"SE 137"` readouts are gone. Both dials are now the real `COMPAS.3DF` ring and
+`WIND.CAR` vane, drawn the way `DrawPostObjects` in the released Carnivores 2
+source draws them: as near models 96 model units in front of the eye, unlit at
+192/256, culled and depth-biased over the world, anchored at `WinW / 5` and
+`WinW - WinW / 5` with the caller's `x0, y0` offsets. They lie flat below the
+eye, so they read as shallow ellipses; the compass turns with `CameraAlpha`,
+putting the heading at the top of the ring, and the vane turns with
+`CameraAlpha - Wind.alpha`. `CreateMorphedModel(..., (int)(Wind.speed * 50))` is
+one pose per unit of wind speed, which is how the original shows the wind's
+force: the stronger the wind, the further the arrow is extended. Both drop in
+optic mode and with Caps Lock on. `AnimateProcesses`' wind is ported with them —
+a small random walk on the heading, and speed held between 4 and 18 (the scent
+model already scaled smells by `speed / 10`, so this is now the original's own
+range). The dials are set a little lower and a little smaller than the exact 4:3
+figures: the port's eye is wider than the originals' fixed projection, and those
+adjustments keep their shallow shape, their footprint and their corner without
+clipping.
+
+**Animal models were see-through in places.** Models that carry `sfOpacity` faces — the
+cutouts the originals punch with a colour key — had *every* black texel keyed out of the
+whole texture. Black is a real colour on those models, so parts of the solid surface were
+discarded: 4.5 % of the T-Rex's surface (133 faces) and 6.1 % of the Spinosaurus's were being
+masked away, which read as small holes in the body. The keyed texture is now used only by the
+`sfOpacity` faces, which get their own mesh and material, while the solid surface keeps its
+black pixels. The vertex animation drives both meshes from one pose, so nothing drifts.
+
+**Hunt setup rebuilt as the Carnivores 2 hunt console.** The setup screen is now C2's own
+hunt screen — `MENU2.TGA` — shown at its painted 4:3 proportions and letterboxed on a wide
+window. The port's content is laid over the painted panels: the four list columns (locations,
+dinosaurs, weapons, equipment) hold one selectable row per entry; the photo panel shows the
+picture of the column last picked; the info panel carries that selection's name, data line and
+description; the blank strip on the middle row shows the running hunt summary; and the painted
+`« BACK` / `HUNT »` plates in the corners are the clickable actions. The C2 screen's
+dawn/day/night, tranquilizer and observer mode are painted but not wired — the port has no
+mechanics for them yet — and the equipment column is empty for the same reason.
+
+**Menu theme.** Ice Age's menu track (`SOUNDFX/MENUAMB.WAV`, 93 s) now loops over the title
+screen and hunt setup from `ui::music`, and stops when a hunt starts. The title screen had been
+looping the first game's 5.6-second `MENUAMB.WAV` ambience since the menus were built; that
+spawn was removed so only one track plays.
+
+**The menu dinosaur runs the game's animal AI.** The scripted patrol-and-playback animation
+behind the title screen is gone. The dinosaur is now an ordinary `Animal` in a `Herd`, driven
+by the same `roam_herds`, `behave` and `animate_dinos` systems as hunt wildlife: it picks a
+wandering target inside its herd's territory, walks there with its walk cycle, and stops to
+graze or look around. A `MenuAnimal` marker makes the perception step skip the camera, since
+the menu's "player" is the camera and would otherwise spook it. Standing animals in every game
+now rotate through their resting clips (idle, look, sniff, feed) every seven seconds instead of
+holding one pose. The follow camera tracks the animal's transform, and the ground it patrols is
+kept clear of scenery so trunks do not end up in the lens.
+
+**Documentation.** This file, and a README that states the project's goals and current state.
+
+## Earlier milestones
+
+- **World scale and scenery.** Confirmed from the released Action Forms code that every plant
+  is one object-map cell and models load with the original 2× / Z-reflected transform; fixed
+  the world unit to 1/128 m and the map cell to 2 m, and terrain blending to one cell. Areas
+  went from barren and oversized to the authored placement. Details in `TODO.md`.
+- **Animal senses.** Ported the originals' `CheckAfraid` perception test (sight, smell,
+  hearing, wind direction and speed) over the `DinoInfo` coefficients already in
+  `content::senses`, and gave the hunt session the originals' wind speed.
+- **Water, atmosphere, ambience.** Water level comes from each map's `HMap2`; C1 gets its
+  real water height and C2/Ice Age sit at zero. Fog and sky follow the area data, and each
+  area's ambience file (`AmbMap`, 256² for C1 and 512² for C2/Ice Age) is parsed into its
+  source loop plus scatter one-shots.
+- **Weapons and HUD.** Raise / fire / lower with the original first-person CAR view models,
+  ammunition strip, health bar, footsteps and the crossbow's near-plane offset and scale
+  fixes.
+- **Menus from the games' art.** Main menu on the five `MENUM` plates with their glow states,
+  a live 3D backdrop of a real island, all 11 species on their original portraits, all 6
+  weapons on the C2 paintings, all 16 islands on their own preview images, plus options,
+  credits, pause, the trophy room screen and the failed-hunt report.
+- **Data tooling.** `src/bin/isextract.rs` unpacks the games' archives and
+  `src/bin/import_assets.rs` converts their art into `assets/`.

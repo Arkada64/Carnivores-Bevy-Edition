@@ -1,0 +1,59 @@
+pub mod credits;
+pub mod game_over;
+pub mod hunt_setup;
+pub mod main_menu;
+pub mod menu_scene;
+pub mod music;
+pub mod options;
+pub mod theme;
+pub mod trophy;
+
+use bevy::prelude::*;
+
+use crate::states::Screen;
+
+pub struct UiPlugin;
+
+impl Plugin for UiPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<hunt_setup::Focus>();
+        app.add_systems(
+            Update,
+            (
+                main_menu::hover_entries,
+                theme::hover_art,
+                menu_scene::animate.run_if(in_state(Screen::MainMenu)),
+                hunt_setup::paint_choices.run_if(in_state(Screen::HuntSetup)),
+                options::sync_overlay,
+            ),
+        )
+            // The scene chooses the area, so it runs before the menu labels it.
+            .add_systems(
+                OnEnter(Screen::MainMenu),
+                (menu_scene::setup, main_menu::spawn).chain(),
+            )
+            .add_systems(OnEnter(Screen::HuntSetup), hunt_setup::spawn)
+            // Carnivores: Ice Age's menu track plays over both menu screens.
+            .add_systems(OnEnter(Screen::MainMenu), music::start)
+            .add_systems(OnExit(Screen::MainMenu), music::stop)
+            .add_systems(OnEnter(Screen::HuntSetup), music::start)
+            .add_systems(OnExit(Screen::HuntSetup), music::stop)
+            .add_systems(OnEnter(Screen::Trophy), trophy::spawn)
+            .add_systems(OnEnter(Screen::Credits), credits::spawn)
+            .add_systems(OnEnter(Screen::Failed), game_over::spawn)
+            .add_systems(
+                Update,
+                hunt_setup::refresh.run_if(in_state(Screen::HuntSetup)),
+            )
+            .add_systems(Update, options::refresh)
+            // The backdrop is an ordinary world, so the hunt teardown applies.
+            .add_systems(
+                OnExit(Screen::MainMenu),
+                (crate::game::world::teardown, theme::cleanup),
+            )
+            .add_systems(OnExit(Screen::HuntSetup), theme::cleanup)
+            .add_systems(OnExit(Screen::Trophy), theme::cleanup)
+            .add_systems(OnExit(Screen::Credits), theme::cleanup)
+            .add_systems(OnExit(Screen::Failed), theme::cleanup);
+    }
+}

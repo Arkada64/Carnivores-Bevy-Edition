@@ -1,0 +1,122 @@
+# Open Carnivores
+
+An unofficial, from-scratch reimplementation of the classic *Carnivores* hunting games,
+written in Rust on [Bevy](https://bevyengine.org) 0.20.
+
+It merges the islands, animals and weapons of **Carnivores** (1998), **Carnivores 2** (1999)
+and **Carnivores: Ice Age** (2001) onto one planet, and reads the games' own data files —
+`.CAR` models with their vertex animations, `.3DF` scenery, `AREAS` terrain, textures, sounds
+and menu art — instead of recreating them.
+
+Not affiliated with or endorsed by Action Forms, WizardWorks, Infogrames, Tatem Games,
+Beatshapers or Digital Dreams Entertainment. *Carnivores* and its assets remain the property
+of their owners.
+
+## Goals
+
+1. **Port the originals' behaviour, not an impression of it.** Timings, senses, herding,
+   weapon handling, ambience levels and map data come from the games' own files and, where
+   available, their released code. A plausible-looking invention that disagrees with the
+   original is a bug.
+2. **Three games in one shell.** All 16 islands, 11 species and 7 weapons are playable from a
+   single front end, and each keeps the behaviour it had in its own game.
+3. **The originals' own art and audio.** Menus, portraits, HUD pieces, models, sounds and the
+   menu theme are taken from the retail data, converted to formats the port can load — not
+   redrawn or imitated.
+4. **The retail games stay read-only.** The port reads their data; it never launches,
+   installs or modifies their binaries.
+5. **A fresh clone plays.** The data folders and the converted art are in the repository, so
+   `cargo build` and running the executable is the whole setup.
+
+## Where the port stands
+
+Working today:
+
+- Terrain, scenery, water, sky and fog built from the originals' `AREAS` maps, with their
+  object placement, lighting and unit scale.
+- A day cycle and weather over that sky. The dome is shader-drawn — gradient, sun and moon,
+  stars and volumetric clouds marched between 900 m and 2,100 m — and keyed by each island's
+  own cloud sheet, so every area keeps the palette its original art gave it. A hunt's day
+  runs dawn to dusk to night in twenty minutes; clear, overcast, rain, snow and storm roll
+  through on their own, moving the cloud cover, the haze distance, the light on the ground
+  and the sea's glint, and laying rain or snow across the view.
+- Animals with the games' own models and vertex animation: herds, wandering, grazing and
+  resting behaviour, and the originals' perception test (sight, smell, hearing, wind) driven
+  by the `DinoInfo` numbers.
+- The original weapon handling — raise, fire and lower with first-person view models aimed
+  down the sights — plus the ammo strip, health bar and footsteps.
+- Carnivores 2's binoculars: its own `BINOCUL.3DF` plate, the `BinocularPower` zoom from 1.5
+  to 3.0, and the `ScanLifeForms` readout of whatever is in the reticle; and its dinosaur
+  calls, which turn an animal of the called species towards you and spook the rest.
+- Per-area ambience: each island's own loop and its scatter sounds.
+- Menus painted from the games' art: a live 3D main menu over a real island, where the
+  dinosaur walks and idles on the game's own animal AI; a hunt setup screen in the Carnivores 2
+  console's arrangement, drawn for widescreen; options, credits, pause, the trophy room and the
+  failed-hunt report.
+- Menu music: Ice Age's `SOUNDFX/MENUAMB.WAV`, looped across the title and hunt setup screens.
+
+Still open:
+
+- The trophy room's scoring port, and the rest of the original HUD art (the weapon
+  paintings and the ammo strip) instead of code-drawn frames.
+- The Carnivores 2 console's dawn/day/night, tranquilizer and observer mode, and its
+  equipment column — currently painted but not wired to anything. (The day cycle itself is
+  in: only the console's buttons that would pick the hour are not.)
+- Multiplayer, and a licence for the source.
+
+`PROGRESS.md` is the running record of what has been done and when. `TODO.md` is the backlog,
+with the technical notes behind the solved problems.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `W` `A` `S` `D` | Move |
+| Right mouse (hold) | Look |
+| `Shift` | Run, only with the weapon lowered and standing |
+| `Ctrl` (hold) | Crouch |
+| `Space` | Jump |
+| Left mouse | Raise the weapon, then fire |
+| `H` | Raise / lower the weapon |
+| `B` | Binoculars, only with the weapon lowered |
+| `+` / `-` (numeric keypad) | More / less magnification while looking through them |
+| `C` | Sound the selected call |
+| `V` | Show the call icon; press again while it is up to pick another call |
+| `Caps Lock` | Wind indicator and compass on / off |
+| `Esc` | Pause |
+
+## Building
+
+Requires Rust 1.97.1 or newer.
+
+```sh
+cargo build --release
+target/release/open-carnivores.exe
+```
+
+`play.bat` does the same with a debug build.
+
+## Game data
+
+The game reads the original data at runtime from these folders, so a fresh clone runs as-is:
+
+| Folder | Game | Override |
+| --- | --- | --- |
+| `Carnivores1/HUNTDAT` | Carnivores (1998) | `CARNIVORES_C1_DATA` |
+| `extracted/carnivores2/HUNTDAT` | Carnivores 2 (1999) | `CARNIVORES_C2_DATA` |
+| `Carnivores_Ice_Age_V2/Carnivores Ice Age/HUNTDAT` | Carnivores: Ice Age (2001) | `CARNIVORES_IA_DATA` |
+
+`assets/` holds the port's own runtime media: converted menu and HUD art, audio and shaders.
+The originals' executables, DLLs and installation media are not part of the repository.
+
+`src/bin/` holds the small tools used to unpack the games' archives and convert their art
+into `assets/`.
+
+`c1_audio/` is a listening copy of the sounds extracted from the first game's data, kept for
+picking and checking audio by ear.
+
+## Licence
+
+The source code's licence is still to be chosen. It does not cover the original game data and
+art in this repository, which belongs to the games' owners and is included so the project can
+be built and played.

@@ -1,0 +1,39 @@
+# Build output
+/target
+
+# Editor/agent workspace metadata
+/.freebuff
+
+# Stray backups, logs and captures
+*.bak
+*.log
+/screenshots
+
+# Retail installation media (the port reads the extracted data, not the ISO)
+/Carnivores-2_Win_EN_ISO-Version
+
+# Retail game data, and everything unpacked or generated from it. The port reads
+# these, it never ships them: `cargo run --bin import_assets` rebuilds
+# `assets/original` from an installation the user supplies.
+/Carnivores1/
+/Carnivores_Ice_Age_V2/
+/extracted/
+/c1_audio/
+/assets/original/
+/assets/audio/
+/assets/ui/buttons/
+/assets/ui/dino/
+/assets/ui/hud/
+/assets/ui/levels/
+/assets/ui/weapon/
+
+# Local agent attachments
+/.cloud-attachments/
+
+# The port reads the games' data files; it never runs their binaries.
+*.exe
+*.EXE
+*.dll
+*.DLL
+*.iso
+*.ISO
