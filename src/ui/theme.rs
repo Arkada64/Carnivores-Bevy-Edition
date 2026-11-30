@@ -18,6 +18,8 @@ pub const LINE: Color = Color::srgb(0.40, 0.33, 0.21);
 pub const ACCENT: Color = Color::srgb(0.85, 0.66, 0.36);
 pub const ACCENT_HOVER: Color = Color::srgb(0.96, 0.79, 0.50);
 pub const TEXT: Color = Color::srgb(0.91, 0.86, 0.74);
+/// The hard shadow the originals cut under their carved lettering.
+pub const SHADOW: Color = Color::srgba(0.10, 0.07, 0.04, 0.85);
 pub const MUTED: Color = Color::srgb(0.63, 0.57, 0.46);
 
 /// Marks the root of a screen so it can be torn down on state exit.

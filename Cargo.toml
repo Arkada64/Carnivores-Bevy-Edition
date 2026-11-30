@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.97.1"
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["wav"] }
+bevy = { version = "0.20.1", features = ["wav", "system_font_discovery"] }
 # Used by the asset tools (src/bin/isextract.rs, src/bin/import_assets.rs).
 flate2 = "1"
 md-5 = "0.10"

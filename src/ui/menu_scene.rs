@@ -35,13 +35,6 @@ const MENU_SCENERY_RADIUS: f32 = 180.0;
 /// Camera height, the same eye height a hunt uses.
 const MENU_EYE_HEIGHT: f32 = 1.72;
 
-/// Which area is standing behind the menu, so the UI can name it.
-#[derive(Resource)]
-pub struct MenuBackdrop {
-    pub area: &'static str,
-    pub origin: &'static str,
-}
-
 /// How the menu camera frames the animal it trails.
 #[derive(Component)]
 pub struct MenuSubject {
@@ -64,7 +57,7 @@ pub fn setup(
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos() as u64)
         .unwrap_or(0x00C0_FFEE);
-    let Some((index, map)) = load_random_area(&mut seed) else {
+    let Some((_index, map)) = load_random_area(&mut seed) else {
         warn!("no area data available for the menu backdrop");
         return;
     };
@@ -156,10 +149,6 @@ pub fn setup(
         );
     }
 
-    commands.insert_resource(MenuBackdrop {
-        area: content::AREAS[index].name,
-        origin: content::AREAS[index].origin,
-    });
     info!("menu backdrop: {label} area {number}");
 }
 

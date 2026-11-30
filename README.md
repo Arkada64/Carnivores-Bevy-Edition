@@ -55,9 +55,9 @@ Working today:
 - The DinoHunt transport: a kill on dry land calls `Ship2a` in from ninety metres out, and it
   winches the body up and carries it home, with the hull's own jet, winch and voice cues.
 - Menus painted from the games' art: a live 3D main menu over a real island, where the
-  dinosaur walks and idles on the game's own animal AI; a hunt setup screen in the Carnivores 2
-  console's arrangement, drawn for widescreen; options, credits, pause, the trophy room and the
-  failed-hunt report.
+  dinosaur walks and idles on the game's own animal AI, its title carved over the plates in the
+  originals' lettering; a hunt setup screen in the Carnivores 2 console's arrangement, drawn for
+  widescreen; options, credits, pause, the trophy room and the failed-hunt report.
 - Menu music: Ice Age's `SOUNDFX/MENUAMB.WAV`, looped across the title and hunt setup screens.
 
 Still open:

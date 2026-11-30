@@ -5,6 +5,22 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+**The main menu is a title and five plates.** The explanation that filled the column before — the
+DinoHunt kicker, the `ULTIMATE` line, the fan-reimplementation paragraph and the area-and-build
+footer — is gone, and the port's own name stands over the buttons in the originals' lettering:
+`OPEN` tracked out small above `CARNIVORES`, both set in a warm bone serif over a hard dark
+shadow, which is how the Carnivores plates carve their headings. The wordmark is 44 pixels of bold
+serif with the shadow cut two-and-a-half pixels right and three-and-a-half down, the qualifier 15
+pixels of tan with the tracking the originals gave their caps.
+
+The face comes from the machine's own fonts: `system_font_discovery` on the Bevy feature list and
+`FontSource::serif()`, so no font file ships with the port and the exact serif follows the
+platform. A machine with no serif at all would draw no title (`bevy_text` logs an error and leaves
+the space empty), which is noted in the backlog. The `MenuBackdrop` resource went with the footer
+that read it.
+
+## 30 November 2026
+
 **The console's trophy plate stands over a kill again.** `AddShipTask` sets `TrophyTime = 20 *
 1000` and files the record, and `Hunt2.cpp` draws `MENU/TROPHY_G.TGA` while it lasts — 210 by 106,
 centred on `VideoCX`, its foot twelve rows off the bottom of the screen — with `DrawTrophyText`

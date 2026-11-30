@@ -113,6 +113,9 @@ scale.
       all 6 weapons use the C2 `WEAPON*.TGA` paintings, and every one of the 16
       islands shows the game's own preview image (`LANDPIC/AREA*.BMP` for C1,
       `PICS/AREA*.TGA` for C2 and Ice Age) instead of a generated survey map.
+- [ ] The main menu's title asks the system for a serif (`FontSource::serif()` with
+      `system_font_discovery`) so no font ships with the port; a machine with no serif
+      draws an empty space there. A bundled face would make it the same everywhere.
 - [x] Paint the remaining screens: Options is a DinoHunt field terminal using
       the original arrow buttons from `LOC_OFF.TGA`, Pause and Credits sit on the
       carved plate buttons, the trophy room opened as its own screen over a

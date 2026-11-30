@@ -3,30 +3,18 @@
 //! Behind the menu stands a random original area (see `menu_scene`) with a
 //! dinosaur idling close on the right, so the game opens in its own world. The
 //! five entries are the original `MENUM.TGA` button plates, hover art included,
-//! stacked in a worn stone-and-leather column on the left.
+//! stacked in a worn stone-and-leather column on the left under the title.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LetterSpacing;
+use bevy::ui::widget::TextShadow;
 use bevy::ui_widgets::{Activate, Button, observe};
 
 use crate::states::Screen;
-use crate::ui::menu_scene::MenuBackdrop;
 use crate::ui::theme;
 
-pub fn spawn(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    backdrop: Option<Res<MenuBackdrop>>,
-) {
-    let place = match backdrop.as_deref() {
-        Some(backdrop) => format!(
-            "{}  ·  {}",
-            backdrop.area.to_uppercase(),
-            backdrop.origin.to_uppercase()
-        ),
-        None => "FMM UV-32".to_string(),
-    };
-
+pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
     commands.spawn((
         theme::MenuRoot,
         Node {
@@ -34,81 +22,85 @@ pub fn spawn(
             height: percent(100),
             ..default()
         },
-        children![
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(0),
-                    width: px(400),
-                    height: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(px(32), px(30)),
-                    row_gap: px(8),
-                    border: UiRect::right(px(1)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.055, 0.048, 0.036, 0.94)),
-                BorderColor::all(theme::LINE),
-                children![
-                    theme::kicker("DINOHUNT CORP.  ·  FMM UV-32"),
-                    (
-                        Text::new("CARNIVORES"),
-                        TextFont {
-                            font_size: FontSize::Px(43.0),
-                            ..default()
-                        },
-                        TextColor(theme::ACCENT),
-                    ),
-                    (
-                        Text::new("ULTIMATE"),
-                        TextFont {
-                            font_size: FontSize::Px(16.0),
-                            ..default()
-                        },
-                        TextColor(theme::MUTED),
-                    ),
-                    theme::divider(),
-                    art_entry(&assets, "hunt", MenuAction::Hunt),
-                    art_entry(&assets, "options", MenuAction::Options),
-                    art_entry(&assets, "trophy", MenuAction::Trophy),
-                    art_entry(&assets, "credits", MenuAction::Credits),
-                    art_entry(&assets, "quit", MenuAction::Quit),
-                    theme::spacer(),
-                    (
-                        Text::new(
-                            "A fan reimplementation of Carnivores and Carnivores 2.\n\
-                             Original games by Action Forms and WizardWorks."
-                        ),
-                        TextFont {
-                            font_size: FontSize::Px(10.5),
-                            ..default()
-                        },
-                        TextColor(theme::MUTED),
-                    ),
-                ],
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    right: px(22),
-                    bottom: px(16),
-                    ..default()
-                },
-                children![(
-                    Text::new(format!("{place}  ·  BUILD 0.1")),
-                    TextFont {
-                        font_size: FontSize::Px(10.5),
-                        ..default()
-                    },
-                    TextColor(Color::srgba(0.91, 0.86, 0.74, 0.7)),
-                )],
-            ),
-        ],
+        children![(
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(0),
+                width: px(400),
+                height: percent(100),
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(px(32), px(30)),
+                row_gap: px(10),
+                border: UiRect::right(px(1)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.055, 0.048, 0.036, 0.94)),
+            BorderColor::all(theme::LINE),
+            children![
+                title(),
+                theme::divider(),
+                art_entry(&assets, "hunt", MenuAction::Hunt),
+                art_entry(&assets, "options", MenuAction::Options),
+                art_entry(&assets, "trophy", MenuAction::Trophy),
+                art_entry(&assets, "credits", MenuAction::Credits),
+                art_entry(&assets, "quit", MenuAction::Quit),
+                theme::spacer(),
+            ],
+        )],
     ));
 
     // The menu track is started by `ui::music`, which covers this screen and
     // the hunt setup screen from one place.
+}
+
+/// The port's title, lettered the way the originals carved theirs into their
+/// plates: spaced capitals in a warm bone serif, each with a hard dark shadow
+/// under it, the qualifier set small above the wordmark.
+fn title() -> impl Bundle {
+    (
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(2),
+            margin: UiRect::bottom(px(4)),
+            ..default()
+        },
+        children![
+            (
+                Text::new("OPEN"),
+                TextFont {
+                    font: FontSource::serif(),
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                TextColor(theme::ACCENT),
+                LetterSpacing::Px(8.0),
+                TextShadow {
+                    offset: Vec2::new(1.0, 1.5),
+                    color: theme::SHADOW,
+                },
+                Node {
+                    margin: UiRect::left(px(2)),
+                    ..default()
+                },
+            ),
+            (
+                Text::new("CARNIVORES"),
+                TextFont {
+                    font: FontSource::serif(),
+                    font_size: FontSize::Px(44.0),
+                    weight: FontWeight::BOLD,
+                    ..default()
+                },
+                TextColor(theme::TEXT),
+                LetterSpacing::Px(0.5),
+                TextShadow {
+                    offset: Vec2::new(2.5, 3.5),
+                    color: theme::SHADOW,
+                },
+            ),
+        ],
+    )
 }
 
 #[derive(Clone, Copy)]
