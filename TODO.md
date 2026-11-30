@@ -2,6 +2,9 @@
 
 ## Reported from play (30 November)
 
+- [x] A dinosaur could stand still through a walk cycle: the clip came
+      from the activity alone, and `Wander` outlived the walk by a metre.
+      The clip now follows the ground covered (`Animal::gait`).
 - [x] Abandoning a hunt crashed the menu with `Resource does not exist`:
       `world::teardown` removed `Herds`, which the menu's own setup and
       behaviour systems require. Teardown empties it instead.

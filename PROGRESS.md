@@ -5,6 +5,18 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+**A dinosaur no longer walks on the spot.** The animation picked its clip from the activity alone,
+so an animal whose herd had stopped kept the walk cycle while its feet stayed put. Two things made
+that common: `behave` kept an animal on `Wander` until it was 1.2 m from its slot, but its walk
+stopped covering ground at 2.2 m — a one-metre dead zone the animal stood in, walking — and a step
+that ran into the water left it in the same pose with nowhere to go. `Animal` now carries `gait`,
+the ground actually covered each frame, and `animation_for` shows a calm clip whenever a walker's
+gait is under 0.12 m/s; `Idle` can no longer fall back to a walk clip at all, and a model with no
+idle animation of its own holds its first calm stance rather than a stride. The `Wander` threshold
+is now the same 2.2 m the walk covers, so the state cannot call a stationary animal a walker in the
+first place. Measured over a 37-second hunt: 3,678 of 39,600 animal-frames were showing a walk clip
+at under 0.1 m/s before the change, and 0 after it.
+
 ## 30 November 2026
 
 **The hunt setup is the Carnivores 2 console now.** The old screen was three flat columns and a

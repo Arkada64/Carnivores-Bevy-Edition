@@ -112,6 +112,10 @@ pub struct Animal {
     pub state_age: f32,
     /// Gait phase, used for the walk bob.
     pub walk: f32,
+    /// Metres per second actually travelled last frame. The animations follow
+    /// this rather than the activity, so an animal held at its slot or at the
+    /// water's edge stands still instead of walking on the spot.
+    pub gait: f32,
     /// Seconds of alarm left. `AfraidTime` in the originals: an animal that has
     /// noticed the hunter stays spooked for a while even when he hides again.
     pub fright: f32,
@@ -161,6 +165,7 @@ impl Animal {
             activity: Activity::Idle,
             state_age: 0.0,
             walk: 0.0,
+            gait: 0.0,
             fright: 0.0,
             altitude,
             flight: (altitude > 0.0).then_some(Flight {
@@ -664,21 +669,54 @@ fn animation_for(model: &Model, animal: &Animal, elapsed: f32) -> usize {
             .or_else(|| model.find_animation(keys))
             .unwrap_or(0);
     }
+    // An animal that is not actually moving is standing, whatever its activity
+    // says. `Idle` always is; `Wander` is only a stride while ground is being
+    // covered, so a dino stopped short of its slot, or held at the water's edge,
+    // holds a calm clip instead of walking on the spot.
+    let standing = animal.activity == Activity::Idle
+        || (animal.activity == Activity::Wander && animal.gait < WALKING);
+    if standing {
+        return resting_clip(model, animal.species, elapsed).unwrap_or_else(|| calm_clip(model));
+    }
+
     let keys: &[&str] = match animal.activity {
-        Activity::Idle => {
-            if let Some(index) = resting_clip(model, animal.species, elapsed) {
-                return index;
-            }
-            &["idle", "see", "sml", "eat", "walk"]
-        }
-        Activity::Wander => &["wlk", "walk", "run"],
+        // Standing is answered above, so Idle never asks for a gait here.
+        Activity::Wander => &["wlk", "walk"],
         Activity::Flee | Activity::Charge => &["run", "wlk", "walk"],
-        Activity::Fly => &["fly", "glid"],
+        Activity::Idle | Activity::Fly => &["fly", "glid"],
     };
     if let Some(index) = model.find_animation(keys) {
         return index;
     }
-    model.find_animation(&["idle", "wlk", "walk", "run"]).unwrap_or(0)
+    // A walker with no walk clip still has to move: the nearest thing to it is a
+    // run, then a calm stance rather than a frozen stride.
+    model
+        .find_animation(&["run", "wlk", "walk"])
+        .unwrap_or_else(|| calm_clip(model))
+}
+
+/// Metres per second below which a walker counts as standing. Well under the
+/// slowest walk (`Animal::walk_speed` starts at 1.15), well over the noise of a
+/// frame's rounding.
+const WALKING: f32 = 0.12;
+
+/// The first clip that is neither a gait nor a death, for a model with no idle
+/// animation of its own: holding a stance reads better than walking on the spot.
+fn calm_clip(model: &Model) -> usize {
+    model
+        .animations
+        .iter()
+        .position(|clip| {
+            let name = clip.name.to_ascii_lowercase();
+            !clip.frames.is_empty()
+                && ![
+                    "slp", "die", "walk", "wlk", "run", "fly", "glid", "swim", "swm", "fall",
+                    "sld", "jmp",
+                ]
+                .iter()
+                .any(|key| name.contains(key))
+        })
+        .unwrap_or(0)
 }
 
 /// A resting clip to show while standing: the model's idle, look, sniff or feed
@@ -970,9 +1008,11 @@ pub fn behave(
             }
         } else if aggression > 0.0 && wounded && animal.alert > 0.3 {
             Activity::Charge
-        } else if animal.activity == Activity::Wander && slot_distance > 1.2 {
+        } else if animal.activity == Activity::Wander && slot_distance > 2.2 {
             // Keep walking once started, so animals do not flicker between
-            // strolling and standing on the threshold.
+            // strolling and standing on the threshold. The threshold is the
+            // same 2.2 m the walk below actually covers, so the state cannot
+            // sit at Wander with nowhere left to step.
             Activity::Wander
         } else if slot_distance > 3.0 {
             Activity::Wander
@@ -1067,6 +1107,10 @@ pub fn behave(
         } else if animal.activity == Activity::Idle {
             transform.translation.y = height(position.x, position.z) + animal.altitude;
         }
+        // What the clip follows: the ground actually covered, not the walk the
+        // animal meant to take. A dino stopped short of its slot, or sliding
+        // nowhere along a shoreline, must not keep a stride going.
+        animal.gait = transform.translation.xz().distance(position.xz()) / dt.max(1e-4);
         transform.rotation = Quat::from_rotation_y(animal.heading);
     }
 }
