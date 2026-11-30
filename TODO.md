@@ -1,5 +1,18 @@
 # TODO
 
+## The area map (30 November)
+
+- [x] `Tab` raises Carnivores 2's `MENU/MAPFRAME.TGA` with a picture built from the area's
+      own ground textures — `GenerateMapImage` and `DrawHMap`, marker included — so it works
+      on any map that carries textures.
+- [ ] Sea is drawn by tinting a water cell's own texture; the console samples a separate
+      water list (`WaterList`, its `DataD` mip). Only shows where a map's water cells hold a
+      bed texture.
+- [ ] `RadarMode`'s animal dots are missing: there is no radar equipment item in the port.
+- [ ] The map covers the compass and health bar under it at present; the console drew the
+      map before `ShowControlElements` as well, so this may be right — worth a capture to
+      compare.
+
 ## Reported from play (30 November)
 
 - [x] A dinosaur could stand still through a walk cycle: the clip came

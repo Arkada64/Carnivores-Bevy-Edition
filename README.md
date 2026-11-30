@@ -48,6 +48,10 @@ Working today:
 - Carnivores 2's binoculars: its own `BINOCUL.3DF` plate, the `BinocularPower` zoom from 1.5
   to 3.0, and the `ScanLifeForms` readout of whatever is in the reticle; and its dinosaur
   calls, which turn an animal of the called species towards you and spook the rest.
+- Carnivores 2's area map on `Tab`: its `MENU/MAPFRAME.TGA` plate with a picture generated from
+  the island's own ground textures, one sample per four cells, the console's
+  `GenerateMapImage`, and the hunter ringed in green. Because it is built from map data rather
+  than painted art, any area that carries textures can show one.
 - Per-area ambience: each island's own loop and its scatter sounds.
 - Carnivores 2's trophy plate over a kill: its `MENU/TROPHY_G.TGA` frame and the console's
   twenty seconds, printing the name, weight, weapon, range, score and the hour — and rows the
@@ -68,7 +72,7 @@ Still open:
 
 - The rest of the original HUD art (the weapon paintings and the ammo strip) instead of
   code-drawn frames, and collisions in the trophy lodge, whose walls are scenery.
-- The Carnivores 2 console's radar accessory, which needs the area map first, and the
+- The Carnivores 2 console's radar accessory, whose dots belong on the area map, and the
   night-vision view its night hunts use. Its dawn/day/night switch, tranquilizer, observer
   mode and the rest of the equipment column are wired into the hunt.
 - Multiplayer, and a licence for the source.
@@ -89,6 +93,7 @@ with the technical notes behind the solved problems.
 | `H` | Raise / lower the weapon |
 | `B` | Binoculars, only with the weapon lowered |
 | `+` / `-` (numeric keypad) | More / less magnification while looking through them |
+| `Tab` | Area map, only with the weapon lowered and the binoculars down |
 | `C` | Sound the selected call |
 | `V` | Show the call icon; press again while it is up to pick another call |
 | `Caps Lock` | Wind indicator and compass on / off |

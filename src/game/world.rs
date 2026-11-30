@@ -16,6 +16,7 @@ use crate::game::ambience;
 use crate::game::animals;
 use crate::game::atmosphere::{self, Atmosphere};
 use crate::game::climate::Climate;
+use crate::game::minimap;
 use crate::game::player::Player;
 use crate::game::rsc::{self, Scenery};
 use crate::game::terrain::{self, ActiveTerrain, AreaMap, CELL_SIZE, MapKind};
@@ -214,6 +215,14 @@ fn setup_map(
         SCENERY_RADIUS,
         &[],
     );
+
+    // `GenerateMapImage`: the area's picture, taken now so the map opens at once.
+    commands.insert_resource(minimap::MapImage {
+        image: Some(minimap::build(map, images)),
+        half: map.half(),
+        stride: (map.cells / minimap::SIZE).max(1) as f32,
+    });
+    commands.insert_resource(minimap::MapScreen::default());
 
     let height = |x: f32, z: f32| map.height(x, z);
     let water = |x: f32, z: f32| {

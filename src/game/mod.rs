@@ -7,6 +7,7 @@ pub mod climate;
 pub mod dials;
 pub mod dino;
 pub mod hud;
+pub mod minimap;
 pub mod pause;
 pub mod player;
 pub mod rsc;
@@ -107,6 +108,8 @@ impl Plugin for HuntPlugin {
         .init_resource::<calls::Calls>()
         .init_resource::<climate::Climate>()
         .init_resource::<ship::ShipQueue>()
+        .init_resource::<minimap::MapImage>()
+        .init_resource::<minimap::MapScreen>()
         .init_resource::<trophy::TrophyCard>()
         .insert_resource(trophies::TrophyRoom::load())
             .add_systems(Update, pause::escape)
@@ -159,7 +162,10 @@ impl Plugin for HuntPlugin {
             // bodies the hunt has already stepped, so it sits in its own set.
             .add_systems(
                 Update,
-                (ship::dispatch, ship::animate, trophy::present)
+                (
+                    (ship::dispatch, ship::animate, trophy::present),
+                    (minimap::toggle, minimap::watch, minimap::present, minimap::follow).chain(),
+                )
                     .run_if(in_state(Screen::Hunt)),
             )
             // The binoculars and the calls each keep their own state, so they

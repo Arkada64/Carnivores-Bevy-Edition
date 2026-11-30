@@ -5,6 +5,29 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+**The hunt has Carnivores 2's area map.** `Tab` raises `MENU/MAPFRAME.TGA` centred over the
+hunt — the console's plate, with its 256 x 256 window at (11, 23) — a picture of the area under
+it, and a green ring on the hunter's place. The console never blitted a painted map:
+`GenerateMapImage` fills that window one texel per four cells, taking each cell's own ground
+texture, and `DrawHMap` draws a circle of radius 17 with a red 2 x 2 dot on the hunter's cell
+over four. The port builds the same picture when the area loads, in `game::minimap`, from the
+`AreaMap` it already has: `tex1` per cell, read at the texel the console's 32 x 32 mip would
+have given, the sea tinted where `is_water` holds. The map is therefore the terrain's own
+colouring, with no art per island — a 512-cell Carnivores area takes one sample per two cells so
+the picture still covers the window, and an area with no texture table falls back to height
+colour, which is the case a generated map will be.
+
+`ToggleMapMode`'s guards came with it: Tab does nothing with the weapon up, with the binoculars
+up or with the hunter down, and raising either the weapon or the glasses puts the map away, as
+`MapMode = FALSE` did in both console paths. `RadarMode`'s dots are not drawn, since the port has
+no radar accessory yet.
+
+Verified with two hunts: Carnivores 1's area 1 (512 cells) and Carnivores 2's area 5 (1024),
+each showing its island — coastline, ground and inland water — inside the frame, with the ring
+moving over the map as the hunter walked; Tab raised and lowered it.
+
+## 30 November 2026
+
 **The trophy room is the lodge itself.** The painted backdrop and its empty ledger are gone: the
 menu's TROPHY plate now opens Carnivores 2's own `AREAS/TROPHY.MAP` and `TROPHY.RSC` — the stone
 hall, its doorway and its floor — and the hunter stands inside it with the game's ordinary camera,
