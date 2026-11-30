@@ -53,13 +53,12 @@ pub fn setup(
     mut pause: ResMut<Pause>,
     mut options: ResMut<OptionsMenu>,
     mut calls: ResMut<crate::game::calls::Calls>,
-    mut ships: ResMut<crate::game::ship::ShipQueue>,
+
     mut climate: ResMut<Climate>,
     mut clear: ResMut<ClearColor>,
     mut camera: Query<(Entity, &mut Transform), With<Player>>,
 ) {
     *calls = crate::game::calls::Calls::default();
-    *ships = crate::game::ship::ShipQueue::default();
     session.health = crate::game::MAX_HEALTH;
     // Equipment and the hunt's own rules, as the console applies them: a double
     // load doubles every weapon's clip, and Observer Mode issues no weapon at
@@ -134,11 +133,16 @@ pub fn teardown(
     mut pause: ResMut<Pause>,
     mut options: ResMut<OptionsMenu>,
     mut clear: ResMut<ClearColor>,
+    mut ships: ResMut<crate::game::ship::ShipQueue>,
+    mut card: ResMut<crate::game::trophy::TrophyCard>,
     mut camera: Query<(Entity, &mut Transform), With<Player>>,
 ) {
     for entity in &world {
         commands.entity(entity).despawn();
     }
+    // Calls and cards belong to the hunt that raised them.
+    *ships = crate::game::ship::ShipQueue::default();
+    *card = crate::game::trophy::TrophyCard::default();
     commands.remove_resource::<ActiveTerrain>();
     // The herds outlive the hunt: the menu's own animal (and the behaviour and
     // animation systems that drive it) need the resource the frame the menu

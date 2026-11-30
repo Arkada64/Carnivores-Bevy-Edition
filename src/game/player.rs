@@ -8,6 +8,7 @@ use crate::game::animals::Animal;
 use crate::game::binocular::Binoculars;
 use crate::game::terrain::ActiveTerrain;
 use crate::game::ship;
+use crate::game::trophy;
 use crate::game::weapon;
 use crate::game::world;
 use crate::game::{HuntSession, OptionsMenu, Pause};
@@ -349,6 +350,7 @@ pub fn weapon(
     selection: Res<HuntSelection>,
     mut session: ResMut<HuntSession>,
     mut ships: ResMut<ship::ShipQueue>,
+    mut card: ResMut<trophy::TrophyCard>,
     camera: Query<&Transform, With<Player>>,
     mut animals: Query<(Entity, &mut Animal, &Transform)>,
     mut commands: Commands,
@@ -457,7 +459,7 @@ pub fn weapon(
         }
     }
 
-    let Some((target, _, on_head)) = best else {
+    let Some((target, range, on_head)) = best else {
         return;
     };
     session.hit_flash = 0.35;
@@ -488,7 +490,25 @@ pub fn weapon(
                 // `Game.cpp`: a head hit doubles, the tranquilizer adds a
                 // quarter, every accessory takes its own percentage off.
                 let share = if on_head { 2.0 } else { 1.0 } * session.score_factor;
-                session.score += (points as f32 * share).round() as u32;
+                let paid = (points as f32 * share).round() as u32;
+                session.score += paid;
+                // The console raises its trophy plate here (`TrophyTime`), and
+                // the port's plate also prints the modifiers it never had.
+                trophy::record(
+                    &mut card,
+                    trophy::Kill {
+                        species: animal.species,
+                        weapon: selection.weapon,
+                        score: paid,
+                        base: points,
+                        head: on_head,
+                        range,
+                        factor: session.score_factor,
+                        tranq: session.tranq,
+                        collected: !session.tranq,
+                        equipped: selection.equipment,
+                    },
+                );
             }
         }
         break;

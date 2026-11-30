@@ -49,6 +49,9 @@ Working today:
   to 3.0, and the `ScanLifeForms` readout of whatever is in the reticle; and its dinosaur
   calls, which turn an animal of the called species towards you and spook the rest.
 - Per-area ambience: each island's own loop and its scatter sounds.
+- Carnivores 2's trophy plate over a kill: its `MENU/TROPHY_G.TGA` frame and the console's
+  twenty seconds, printing the name, weight, weapon, range, score and the hour — and rows the
+  console never had, for head hits, the tranquilizer, the accessories and the transport.
 - The DinoHunt transport: a kill on dry land calls `Ship2a` in from ninety metres out, and it
   winches the body up and carries it home, with the hull's own jet, winch and voice cues.
 - Menus painted from the games' art: a live 3D main menu over a real island, where the

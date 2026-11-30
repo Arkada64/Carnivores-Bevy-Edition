@@ -5,6 +5,29 @@ stands; this file says what changed and when. `TODO.md` holds the backlog.
 
 ## 30 November 2026
 
+**The console's trophy plate stands over a kill again.** `AddShipTask` sets `TrophyTime = 20 *
+1000` and files the record, and `Hunt2.cpp` draws `MENU/TROPHY_G.TGA` while it lasts — 210 by 106,
+centred on `VideoCX`, its foot twelve rows off the bottom of the screen — with `DrawTrophyText`
+writing the kill over it in grey labels and cyan values. The port raises the same plate on a
+hunted kill and takes it down after the same twenty seconds; a second kill replaces the card
+rather than stacking a second one, as setting `TrophyBody` and `TrophyTime` again did. A
+tranquilized animal is recorded too, which the console skipped (`if (!Tranq)` guards the whole
+record): the port pays points for the drug, so the plate says what it paid.
+
+The card is not the console's five fixed lines. A record is a list of rows, each a set of label-
+and-value cells with its own ink, and the stone frame is drawn nine-sliced so the plate grows
+downwards to hold whatever it is given. That is what lets it print what the console never did: the
+score beside the base value and the hunt's multiplier, a head hit's double, the tranquilizer's
++25%, camouflage's -15% and cover scent's -20%, the double ammo load, and whether the transport
+was called for the body. The date and hour come from the system clock as UTC rather than
+`GetLocalTime`'s local time, since the port carries no timezone data.
+
+Verified from a scripted hunt: the plate rose with all eight rows inside its painted frame (the
+first attempt drew them on the frame itself — the padding was on the node the image was drawn in,
+so the two became a background layer and a padded content layer), was still up nineteen seconds
+after the kill and gone at twenty-one, and a tranquilizer kill replaced it with the drug's and the
+cover scent's rows, the plate growing to fit them.
+
 ## 30 November 2026
 
 **The transport comes out to collect a kill.** A hunted animal that drops to a bullet now stays

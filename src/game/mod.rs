@@ -14,6 +14,7 @@ pub mod ship;
 pub mod sky;
 pub mod terrain;
 pub mod terrain_material;
+pub mod trophy;
 pub mod viewmodel;
 pub mod water;
 pub mod weapon;
@@ -105,6 +106,7 @@ impl Plugin for HuntPlugin {
         .init_resource::<calls::Calls>()
         .init_resource::<climate::Climate>()
         .init_resource::<ship::ShipQueue>()
+        .init_resource::<trophy::TrophyCard>()
             .add_systems(Update, pause::escape)
             .add_systems(
                 OnEnter(Screen::Hunt),
@@ -155,7 +157,8 @@ impl Plugin for HuntPlugin {
             // bodies the hunt has already stepped, so it sits in its own set.
             .add_systems(
                 Update,
-                (ship::dispatch, ship::animate).run_if(in_state(Screen::Hunt)),
+                (ship::dispatch, ship::animate, trophy::present)
+                    .run_if(in_state(Screen::Hunt)),
             )
             // The binoculars and the calls each keep their own state, so they
             // run as their own set rather than in the tuple above.

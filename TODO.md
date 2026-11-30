@@ -41,9 +41,11 @@
       through a ridge on the way in.
 - [ ] Its sounds are mixed flat: the port has no spatial audio, so the jet does not
       pan as the hull crosses. `AddVoice3d` in the console did.
-- [ ] The console files the trophy and its score at the kill (`AddShipTask`) and shows
-      a `TrophyTime` note for twenty seconds; the port scores the kill but has no
-      records or notice yet.
+- [x] The console files the trophy and its score at the kill (`AddShipTask`) and shows
+      a `TrophyTime` note for twenty seconds; the port raises its plate on the same
+      twenty-second timer, with rows for the modifiers the console never printed.
+- [ ] Nothing keeps the records: the plate is a notice, and the trophy room still opens
+      on an empty book, so a hunt's trophies are gone when the hunt ends.
 - [ ] The binos and the calls still work while a body is being collected, but nothing
       stops the hunter shooting a second animal during the lift: the queue holds it
       and the next hull is called when this one is home.
@@ -58,8 +60,8 @@
 - [ ] Dawn and Night change animal behaviour in the originals (small herbivores
       sleep at night, carnivores are tamer at dawn and bolder at night). Only the
       clock follows the switch so far.
-- [ ] Tranquilized animals lie where they fall for 45 s and are not recorded as
-      trophies anywhere, because the trophy room keeps no records yet.
+- [ ] Tranquilized animals lie where they fall for 45 s; the plate prints the drug's
+      score, but the trophy room keeps no records, so nothing is filed.
 - [ ] The ACCOUNT plate shows the hunt's point multiplier rather than a points
       balance: the port has no credits economy to spend or earn yet.
 
