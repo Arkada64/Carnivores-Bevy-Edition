@@ -1,4 +1,4 @@
-# Open Carnivores
+# Carnivores: Bevy Edition
 
 An unofficial, from-scratch reimplementation of the classic *Carnivores* hunting games,
 written in Rust on [Bevy](https://bevyengine.org) 0.20.
