@@ -27,6 +27,8 @@ use bevy::prelude::*;
 
 use crate::content;
 use crate::game::animals::{Activity, Animal, Herds};
+use crate::game::audio;
+use crate::game::controller::Controller;
 use crate::game::player::Player;
 use crate::game::{HuntSession, OptionsMenu, Pause};
 
@@ -49,33 +51,71 @@ const SAMPLES: usize = 3;
 /// The herd ignores its wander timer for this long after being called.
 const LURE_TIME: f32 = 12.0;
 
-/// The species a call belongs to, as the originals number their sounds and
-/// icons: C2's `_RES.TXT` dinosaur table (`ai` 10 upwards) with `call%d`, where
-/// `%d` is `ai - 9`. Species the port shares with C2 map onto it; the ones only
-/// Carnivores has, and the harmless ambients, have no call of their own.
+/// The species a call belongs to, as the games number their sounds and icons:
+/// their own dinosaur tables, `ai` from 10 upwards, with `call%d` where `%d` is
+/// `ai - 9`. C2's `_RES.TXT` lists the first ten and Ice Age's the second —
+/// its Wolf is `ai` 12, its Yeti 19, so Ice Age's calls are 1 to 10 as well.
+/// Species the port shares with C2 map onto it; the ones only Carnivores has,
+/// and the harmless ambients, have no call of their own.
 fn call_number(species: usize) -> Option<u8> {
     Some(match species {
-        0 => 1,  // Parasaurolophus
-        2 => 2,  // Ankylosaurus
-        3 => 3,  // Stegosaurus
-        6 => 4,  // Allosaurus
-        4 => 5,  // Chasmosaurus
-        7 => 6,  // Velociraptor
-        8 => 7,  // Spinosaurus
-        9 => 8,  // Ceratosaurus
-        10 => 9, // Tyrannosaurus Rex
+        0 => 1,   // Parasaurolophus
+        2 => 2,   // Ankylosaurus
+        3 => 3,   // Stegosaurus
+        6 => 4,   // Allosaurus
+        4 => 5,   // Chasmosaurus
+        7 => 6,   // Velociraptor
+        8 => 7,   // Spinosaurus
+        9 => 8,   // Ceratosaurus
+        10 => 9,  // Tyrannosaurus Rex
+        11 => 1,  // Brontotherium
+        12 => 2,  // Wild boar
+        13 => 3,  // Wolf
+        14 => 4,  // Woolly rhinoceros
+        15 => 5,  // Diatryma
+        16 => 6,  // Megaloceros
+        17 => 7,  // Smilodon
+        18 => 8,  // Mammoth
+        19 => 9,  // Bear
+        20 => 10, // Yeti
         _ => return None,
     })
 }
 
+/// Whether a species' call comes from Ice Age: it fills the second half of the
+/// species table, and its calls live in its own folders from `ia.apk`.
+fn ice_age(species: usize) -> bool {
+    species >= 11
+}
+
 /// `MANUALLY` picks the icon of a species' call, for the HUD.
 pub fn icon_path(species: usize) -> Option<String> {
-    call_number(species).map(|number| format!("original/c2/MENU/PICS/CALL{number}.png"))
+    let number = call_number(species)?;
+    if ice_age(species) {
+        Some(format!("original/ia/MENU/PICS/Call{number}.png"))
+    } else {
+        Some(format!("original/c2/MENU/PICS/CALL{number}.png"))
+    }
+}
+
+/// Where a species' samples live: C2's are `CALL%d_A` in its own folder, Ice
+/// Age's `call%d_a` in its, so a huntable of the ice is not called silently.
+fn sample_path(species: usize, number: u8, letter: usize) -> String {
+    if ice_age(species) {
+        let letter = ['a', 'b', 'c'][letter % SAMPLES];
+        format!("original/ia/SOUNDFX/CALLS/call{number}_{letter}.wav")
+    } else {
+        let letter = ["A", "B", "C"][letter % SAMPLES];
+        format!("original/c2/SOUNDFX/CALLS/CALL{number}_{letter}.wav")
+    }
 }
 
 struct Answer {
     time: f32,
     species: usize,
+    /// Where the animal that answers is standing, so its voice comes from it
+    /// rather than from the hunter's own boots.
+    at: Vec3,
 }
 
 #[derive(Resource)]
@@ -141,11 +181,15 @@ pub fn prepare(animals: Query<&Animal>, mut calls: ResMut<Calls>) {
 /// while the icon is up move on to the next species, as the original does.
 pub fn change(
     keys: Res<ButtonInput<KeyCode>>,
+    controller: Res<Controller>,
     pause: Res<Pause>,
     options: Res<OptionsMenu>,
     mut calls: ResMut<Calls>,
 ) {
-    if pause.active || options.open || !keys.just_pressed(KeyCode::KeyV) {
+    if pause.active
+        || options.open
+        || (!keys.just_pressed(KeyCode::KeyV) && !controller.change_call)
+    {
         return;
     }
     if calls.species.is_empty() {
@@ -159,6 +203,7 @@ pub fn change(
 
 pub fn make(
     keys: Res<ButtonInput<KeyCode>>,
+    controller: Res<Controller>,
     pause: Res<Pause>,
     options: Res<OptionsMenu>,
     session: Res<HuntSession>,
@@ -169,7 +214,10 @@ pub fn make(
     mut commands: Commands,
     assets: Res<AssetServer>,
 ) {
-    if pause.active || options.open || !keys.just_pressed(KeyCode::KeyC) {
+    if pause.active
+        || options.open
+        || (!keys.just_pressed(KeyCode::KeyC) && !controller.call)
+    {
         return;
     }
     if session.health <= 0.0 || calls.lock > 0.0 {
@@ -187,12 +235,12 @@ pub fn make(
 
     calls.lock = LOCK_TIME;
     calls.next = (calls.next + 1) % SAMPLES;
-    play(&mut commands, &assets, number, calls.next);
+    play(&mut commands, &assets, species, number, calls.next);
 
     let dangerous = content::SPECIES[species].danger != content::Danger::Harmless;
     let hunter = camera.translation;
     let mut seed = calls.seed;
-    let mut answer: Option<(f32, usize)> = None;
+    let mut answer: Option<(f32, usize, Vec3)> = None;
 
     for (mut animal, transform) in &mut animals {
         if animal.dead.is_some() {
@@ -225,15 +273,16 @@ pub fn make(
         }
         // `if (rRand(128) > 32)`: three times in four the nearest animal
         // answers, two to four seconds later.
-        if unit(&mut seed) > 0.25 && answer.is_none_or(|(nearest, _)| distance < nearest) {
-            answer = Some((distance, animal.species));
+        if unit(&mut seed) > 0.25 && answer.is_none_or(|(nearest, _, _)| distance < nearest) {
+            answer = Some((distance, animal.species, transform.translation));
         }
     }
 
-    if let Some((_, species)) = answer {
+    if let Some((_, species, at)) = answer {
         calls.answer = Some(Answer {
             time: ANSWER_MIN + unit(&mut seed) * ANSWER_SPREAD,
             species,
+            at,
         });
     }
     calls.seed = seed;
@@ -243,6 +292,7 @@ pub fn make(
 pub fn tick(
     time: Res<Time>,
     pause: Res<Pause>,
+    camera: Query<&Transform, With<Player>>,
     mut calls: ResMut<Calls>,
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -261,27 +311,81 @@ pub fn tick(
         return;
     }
     let species = answer.species;
+    let at = answer.at;
     calls.answer = None;
     // `rRand(128) % 3`: any of the species' three samples.
     let mut seed = calls.seed;
     let variant = (unit(&mut seed) * 3.0) as usize % SAMPLES;
     calls.seed = seed;
     if let Some(number) = call_number(species) {
-        play(&mut commands, &assets, number, variant);
+        // The animal answers from where it stands: the voice is placed in the
+        // world, so the island's own reverb-voiced samples fall off with
+        // distance and pan across the hunter's ears instead of arriving at the
+        // microphone. `AddVoice3dv` attenuates it; the gain curve lives in
+        // [`audio`] so every positional voice falls away the same way.
+        let listener = camera
+            .single()
+            .map(|camera| camera.translation)
+            .unwrap_or(at);
+        play_at(&mut commands, &assets, species, number, variant, at, listener);
     }
 }
 
-/// `AddVoicev(..., 256)`: the call plays at full volume.
-fn play(commands: &mut Commands, assets: &AssetServer, number: u8, variant: usize) {
-    let letter = ["A", "B", "C"][variant % SAMPLES];
-    let path = format!("original/c2/SOUNDFX/CALLS/CALL{number}_{letter}.wav");
+/// `AddVoicev(..., 256)`: the hunter's own call plays at full volume, from the
+/// device in his hands.
+fn play(commands: &mut Commands, assets: &AssetServer, species: usize, number: u8, variant: usize) {
+    let path = sample_path(species, number, variant);
     commands.spawn((
         AudioPlayer::new(assets.load(path)),
         PlaybackSettings::DESPAWN.with_volume(Volume::Linear(1.0)),
     ));
 }
 
+/// One of the species' samples, played at a point in the world: the listener on
+/// the hunter's camera turns that into distance and direction.
+fn play_at(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    species: usize,
+    number: u8,
+    variant: usize,
+    at: Vec3,
+    listener: Vec3,
+) {
+    let path = sample_path(species, number, variant);
+    audio::play_at(commands, assets.load(path), at, 1.0, audio::CALL_RANGE, listener);
+}
+
 /// A value between 0 and 1 from the resource's own generator.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every species a hunt carries a call for has its picture and all three
+    /// samples on disk — Ice Age's ten were called with Carnivores 2's numbers
+    /// and drew nothing, because the two games number their own files.
+    #[test]
+    fn every_call_has_its_picture_and_samples() {
+        for species in 0..=20 {
+            let Some(number) = call_number(species) else {
+                continue;
+            };
+            let picture = icon_path(species).expect("a call number has an icon");
+            assert!(
+                std::path::Path::new("assets").join(&picture).is_file(),
+                "{picture}"
+            );
+            for variant in 0..SAMPLES {
+                let sample = sample_path(species, number, variant);
+                assert!(
+                    std::path::Path::new("assets").join(&sample).is_file(),
+                    "{sample}"
+                );
+            }
+        }
+    }
+}
+
 fn unit(seed: &mut u64) -> f32 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;

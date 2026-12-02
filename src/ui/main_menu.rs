@@ -43,6 +43,7 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                 art_entry(&assets, "hunt", MenuAction::Hunt),
                 art_entry(&assets, "options", MenuAction::Options),
                 art_entry(&assets, "trophy", MenuAction::Trophy),
+                packs_entry(&assets),
                 art_entry(&assets, "credits", MenuAction::Credits),
                 art_entry(&assets, "quit", MenuAction::Quit),
                 theme::spacer(),
@@ -67,7 +68,7 @@ fn title() -> impl Bundle {
         },
         children![
             (
-                Text::new("OPEN"),
+                Text::new("BEVY EDITION"),
                 TextFont {
                     font: FontSource::serif(),
                     font_size: FontSize::Px(15.0),
@@ -100,6 +101,28 @@ fn title() -> impl Bundle {
                 },
             ),
         ],
+    )
+}
+
+/// The data packs screen has no plate of its own in the original art, so its
+/// plate is baked the way the others were: the same blank stone plate with
+/// "DATA PACKS" carved into it in the rose-tan lettering and hard shadow the
+/// originals used.
+fn packs_entry(assets: &AssetServer) -> impl Bundle {
+    (
+        theme::art_button(
+            assets,
+            "ui/buttons/packs.png",
+            "ui/buttons/packs_on.png",
+            Node {
+                width: percent(100),
+                aspect_ratio: Some(286.0 / 66.0),
+                ..default()
+            },
+        ),
+        observe(|_: On<Activate>, mut next: ResMut<NextState<Screen>>| {
+            next.set(Screen::Packs);
+        }),
     )
 }
 

@@ -1,16 +1,24 @@
 use bevy::image::{ImageFilterMode, ImageSampler};
 use bevy::prelude::*;
+use bevy::ui::RepeatedGridTrack;
 
 use crate::content;
 use crate::game::binocular::Binoculars;
 use crate::game::calls::{self, Calls};
 use crate::game::weapon;
 use crate::game::{HuntSession, HuntWorld, MAX_HEALTH};
+use crate::states::Screen;
+use bevy::ui_widgets::{Activate, Button, observe};
 use crate::states::HuntSelection;
 
 /// One original bullet icon in the top-left ammo strip.
 #[derive(Component)]
 pub struct BulletIcon(pub usize);
+
+/// The strip itself: it wraps one row per magazine, so a double load shows
+/// two rows of rounds and the hunter can see when a load is spent.
+#[derive(Component)]
+pub struct AmmoStrip;
 
 /// The health bar's backing node; the originals hide it at full health.
 #[derive(Component)]
@@ -41,7 +49,7 @@ pub enum LifeLine {
 #[derive(Component)]
 pub struct CallIcon;
 
-const MAX_ICONS: usize = 12;
+const MAX_ICONS: usize = 16;
 
 /// Original `Render_Cross` colour: 50 % alpha dark blue.
 const CROSSHAIR: Color = Color::srgba(0.0, 0.0, 0.06, 0.5);
@@ -51,7 +59,7 @@ pub fn spawn(
     assets: Res<AssetServer>,
     selection: Res<HuntSelection>,
 ) {
-    let data = weapon::data(selection.weapon);
+    let data = weapon::data(selection.primary());
 
     commands.spawn((
         HuntWorld,
@@ -139,13 +147,18 @@ fn bullets(assets: &AssetServer, data: &weapon::WeaponData) -> impl Bundle {
     }
 
     (
-        Node {
+        AmmoStrip,
+                Node {
             position_type: PositionType::Absolute,
             top: Val::Vh(5.0 * 100.0 / 480.0),
             left: Val::Vw(6.0 * 100.0 / 640.0),
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::FlexStart,
-            column_gap: px(0),
+            // One magazine to a row, as the console's strip does. A grid of
+            // columns rather than a wrapping row of icons: the icons are sized
+            // in viewport units, and once the layout rounds them a wrapping row
+            // can fit one fewer than the magazine and leave a single column of
+            // shells at some window sizes.
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::auto(data.magazine.max(1) as u16),
             ..default()
         },
         Children::spawn(SpawnIter(icons.into_iter())),
@@ -287,8 +300,16 @@ pub fn readout(
 
 pub fn update(
     session: Res<HuntSession>,
-    selection: Res<HuntSelection>,
-    mut bullets: Query<(&BulletIcon, &mut Visibility), (Without<HealthBar>, Without<OpticCross>)>,
+    assets: Res<AssetServer>,
+    mut bullets: Query<
+        (&BulletIcon, &mut Visibility, &mut ImageNode, &mut Node),
+        (
+            With<BulletIcon>,
+            Without<HealthBar>,
+            Without<OpticCross>,
+            Without<HealthFill>,
+        ),
+    >,
     mut bar: Query<
         &mut Visibility,
         (With<HealthBar>, Without<BulletIcon>, Without<OpticCross>),
@@ -297,18 +318,48 @@ pub fn update(
         &mut Visibility,
         (With<OpticCross>, Without<BulletIcon>, Without<HealthBar>),
     >,
-    mut fill: Query<(&mut Node, &mut BackgroundColor), With<HealthFill>>,
+    mut fill: Query<
+        (&mut Node, &mut BackgroundColor),
+        (With<HealthFill>, Without<AmmoStrip>),
+    >,
+    mut strip: Query<&mut Node, (With<AmmoStrip>, Without<BulletIcon>)>,
+    mut shown: Local<Option<usize>>,
 ) {
     // Only the optical rifle has a cross, and only while it is out.
-    let scoped = weapon::scoped(selection.weapon, session.weapon_state);
+    let scoped = weapon::scoped(session.weapon, session.weapon_state);
 
-    for (icon, mut visibility) in &mut bullets {
-        let shown = session.weapon_state != weapon::HOLSTERED && icon.0 < session.ammo as usize;
-        *visibility = if shown {
+    // The strip is the weapon in hand's own: its bullets, at its own size, as
+    // the console's `WEPPIC` switch does when a weapon comes up.
+    let data = weapon::data(session.weapon);
+    let ammo = session.ammo[session.weapon];
+    let redraw = *shown != Some(session.weapon);
+    for (icon, mut visibility, mut image, mut node) in &mut bullets {
+        if redraw {
+            image.image = assets.load(data.bullet);
+            let (width, height) = data.bullet_size;
+            node.width = Val::Vh(width * 100.0 / 480.0);
+            node.height = Val::Vh(height * 100.0 / 480.0);
+        }
+        // The console's strip is `ShotsLeft` pictures long: it counts every
+        // round the hunter carries, not only what is in the breech. The double
+        // barrel went out with twelve shells but showed the two in its bores,
+        // so the hunter could not tell when he was down to his last pair.
+        let rounds = (ammo as usize).min(MAX_ICONS);
+        let shown_now = session.weapon_state != weapon::HOLSTERED && icon.0 < rounds;
+        *visibility = if shown_now {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+    }
+    if redraw {
+        // One magazine per row: a double load shows its spare row, and a
+        // reload is visible as the used row fills again.
+        if let Ok(mut strip) = strip.single_mut() {
+            strip.grid_template_columns =
+                RepeatedGridTrack::auto(data.magazine.max(1) as u16);
+        }
+        *shown = Some(session.weapon);
     }
 
     let fraction = (session.health / MAX_HEALTH).clamp(0.0, 1.0);
@@ -335,4 +386,95 @@ pub fn update(
             Visibility::Hidden
         };
     }
+}
+
+/// The slab the originals put up once the hunter is down: the hunt does not end
+/// on its own, and this is the only way out of it.
+#[derive(Component)]
+pub struct DeathBox;
+
+pub fn death_box(
+    mut commands: Commands,
+    session: Res<HuntSession>,
+    existing: Query<(), With<DeathBox>>,
+) {
+    // `EXITMODE` comes up six seconds into the demo, not with the bite.
+    if session.health > 0.0 || session.death_time < 6.0 || !existing.is_empty() {
+        return;
+    }
+    let killer = session
+        .killer_species
+        .map(|species| content::SPECIES[species].name)
+        .unwrap_or("Something in the trees");
+    commands.spawn((
+        HuntWorld,
+        DeathBox,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            right: Val::Px(0.0),
+            top: Val::Px(0.0),
+            bottom: Val::Px(0.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.22)),
+        Pickable::IGNORE,
+        children![(
+            Node {
+                width: Val::Px(380.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0),
+                padding: UiRect::all(Val::Px(20.0)),
+                border: UiRect::all(Val::Px(2.0)),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.07, 0.07, 0.05, 0.94)),
+            BorderColor::all(Color::srgb(0.42, 0.39, 0.24)),
+            children![
+                (
+                    Text::new("YOU WERE KILLED"),
+                    TextFont {
+                        font_size: FontSize::Px(24.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.90, 0.85, 0.62)),
+                ),
+                (
+                    Text::new(format!("{killer} took the hunt.")),
+                    TextFont {
+                        font_size: FontSize::Px(13.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.72, 0.72, 0.56)),
+                ),
+                (
+                    Button,
+                    Node {
+                        height: Val::Px(34.0),
+                        padding: UiRect::horizontal(Val::Px(18.0)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.55, 0.50, 0.28, 0.35)),
+                    BorderColor::all(Color::srgb(0.55, 0.51, 0.30)),
+                    children![(
+                        Text::new("LEAVE THE HUNT"),
+                        TextFont {
+                            font_size: FontSize::Px(13.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.92, 0.88, 0.66)),
+                    )],
+                    observe(move |_: On<Activate>, mut next: ResMut<NextState<Screen>>| {
+                        next.set(Screen::HuntSetup);
+                    }),
+                ),
+            ],
+        )],
+    ));
 }

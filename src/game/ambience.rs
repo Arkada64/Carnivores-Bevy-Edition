@@ -4,12 +4,30 @@
 //! one-shots that are scattered around the hunter on a timer. The area's
 //! `AmbMap` picks the zone from the camera's position, one entry per four
 //! metres — so walking from the shore into the forest changes what you hear.
+//!
+//! `Hunt.cpp` keeps **one** scatter timer per zone, not one per sound:
+//!
+//! ```c
+//! if (Ambient[CameraAmb].RndTime <= 0) {
+//!   Ambient[CameraAmb].RndTime = (rdata[0].RFreq / 2 + rRand(rdata[0].RFreq)) * 1000;
+//!   int rr = rand() % Ambient[CameraAmb].RSFXCount;
+//!   AddVoice3dv(RandSound[rdata[rr].RNumber], CameraX + siRand(4096),
+//!               CameraY + siRand(4096), CameraZ + siRand(256), rdata[rr].RVolume);
+//! }
+//! ```
+//!
+//! The period comes from the **first** entry's `RFreq` alone, one entry is
+//! picked at random when it fires, and the voice is placed around the camera
+//! rather than in it. Running a timer per entry instead — as this module used
+//! to — fired eight sounds at once every few seconds, which is why the first
+//! island's roars never let up.
 
 use std::sync::Arc;
 
 use bevy::audio::{AudioPlayer, AudioSource, PlaybackSettings, Volume};
 use bevy::prelude::*;
 
+use crate::game::audio;
 use crate::game::rsc;
 use crate::game::terrain::AreaMap;
 use crate::game::HuntWorld;
@@ -31,16 +49,18 @@ pub struct Ambience {
 struct Zone {
     bed: Option<Handle<AudioSource>>,
     volume: f32,
+    /// The zone's one-shots: a pool one entry is drawn from, not a row of
+    /// independent emitters.
     random: Vec<Scatter>,
+    /// `rdata[0].RFreq`, in seconds: the zone's whole scatter period.
+    every: f32,
+    /// Seconds until the zone scatters its next sound.
+    wait: f32,
 }
 
 struct Scatter {
     source: Handle<AudioSource>,
     volume: f32,
-    /// Average seconds between plays; the originals roll
-    /// `RFreq / 2 + rand(RFreq)`.
-    every: f32,
-    wait: f32,
 }
 
 /// Builds the ambience for a freshly loaded area. Silent when the RSC has no
@@ -68,25 +88,27 @@ pub fn spawn(
     let zones = ambience
         .loops
         .iter()
-        .map(|source| Zone {
-            bed: Some(audio.add(AudioSource { bytes: rsc::pcm_wav(&source.pcm).into() })),
-            // The mixer scales by 256 in the originals.
-            volume: source.volume as f32 / 256.0,
-            random: source
-                .random
-                .iter()
-                .filter_map(|entry| {
-                    sounds.get(entry.sound).map(|source| {
-                        let every = entry.every as f32;
-                        Scatter {
+        .map(|source| {
+            // Only the first entry's frequency sets the beat; the others are
+            // choices, and their own `RFreq` values are never read.
+            let every = source.random.first().map_or(0.0, |entry| entry.every as f32);
+            Zone {
+                bed: Some(audio.add(AudioSource { bytes: rsc::pcm_wav(&source.pcm).into() })),
+                // The mixer scales by 256 in the originals.
+                volume: source.volume as f32 / 256.0,
+                random: source
+                    .random
+                    .iter()
+                    .filter_map(|entry| {
+                        sounds.get(entry.sound).map(|source| Scatter {
                             source: source.clone(),
                             volume: entry.volume as f32 / 256.0,
-                            every,
-                            wait: every * (0.5 + roll(&mut seed)),
-                        }
+                        })
                     })
-                })
-                .collect(),
+                    .collect(),
+                every,
+                wait: every * (0.5 + roll(&mut seed)),
+            }
         })
         .collect();
 
@@ -145,18 +167,32 @@ pub fn update(
             ambient.seed = seed;
             continue;
         };
-        for scatter in &mut held.random {
-            scatter.wait -= dt;
-            if scatter.wait > 0.0 {
-                continue;
+        if !held.random.is_empty() {
+            held.wait -= dt;
+            if held.wait <= 0.0 {
+                // `rRand(RFreq)` on top of half the frequency, in seconds.
+                held.wait = held.every * (0.5 + roll(&mut seed));
+                // One entry out of the pool, uniformly: on the first island
+                // that is a roar every minute or two, not every few seconds.
+                let count = held.random.len();
+                let pick = ((roll(&mut seed) * count as f32) as usize).min(count - 1);
+                let scatter = &held.random[pick];
+                // `siRand(4096)` is 16 m in the originals' 256-units-to-metre
+                // world; the height is spread as widely and the depth barely
+                // at all, exactly as `Hunt.cpp` places the voice.
+                let mut spread = |metres: f32| (roll(&mut seed) * 2.0 - 1.0) * metres;
+                let at = position + Vec3::new(spread(16.0), spread(16.0), spread(1.0));
+                // `AddVoice3dv` attenuates with distance; Bevy only pans, so
+                // the falloff is applied to the voice's volume here.
+                audio::play_at(
+                    &mut commands,
+                    scatter.source.clone(),
+                    at,
+                    scatter.volume,
+                    audio::AMBIENT_RANGE,
+                    position,
+                );
             }
-            // `rRand(RFreq)` on top of half the frequency, in seconds.
-            scatter.wait = scatter.every * (0.5 + roll(&mut seed));
-            commands.spawn((
-                HuntWorld,
-                AudioPlayer::new(scatter.source.clone()),
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(scatter.volume)),
-            ));
         }
         ambient.seed = seed;
     }

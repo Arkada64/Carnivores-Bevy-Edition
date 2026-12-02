@@ -18,11 +18,14 @@ use bevy::image::{ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
+use crate::game::animals::Animal;
 use crate::game::binocular::Binoculars;
+use crate::game::controller::Controller;
 use crate::game::player::Player;
-use crate::game::terrain::{self, AreaMap};
+use crate::game::terrain::{self, AreaMap, MapKind};
 use crate::game::weapon::HOLSTERED;
 use crate::game::{HuntSession, HuntWorld, OptionsMenu, Pause};
+use crate::states::HuntSelection;
 
 /// `TMap1[y << 2][x << 2]` on Carnivores 2's 1024-cell maps; a 512-cell area
 /// takes one sample per two cells so the picture still covers the window.
@@ -58,6 +61,17 @@ pub struct MapView;
 /// The ring `DrawHMap` puts on the hunter.
 #[derive(Component)]
 pub struct MapMarker;
+
+/// The picture window itself, so the radar can hang its dots in it.
+#[derive(Component)]
+pub struct MapWindow;
+
+/// One animal the radar shows (`RadarMode`).
+#[derive(Component)]
+pub struct RadarDot;
+
+/// How many dots the map can hold; a hunt's quarry is a herd or two.
+const DOTS: usize = 96;
 
 /// `GenerateMapImage`: the area's own textures, one texel per four cells.
 pub fn build(map: &AreaMap, images: &mut Assets<Image>) -> Handle<Image> {
@@ -139,13 +153,14 @@ fn blend(base: [u8; 3], over: [u8; 3], amount: f32) -> [u8; 3] {
 /// `ToggleMapMode`, on the console's Tab key with its guards.
 pub fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
+    controller: Res<Controller>,
     pause: Res<Pause>,
     options: Res<OptionsMenu>,
     session: Res<HuntSession>,
     binoculars: Res<Binoculars>,
     mut screen: ResMut<MapScreen>,
 ) {
-    if !keys.just_pressed(KeyCode::Tab) || pause.active || options.open {
+    if (!keys.just_pressed(KeyCode::Tab) && !controller.map) || pause.active || options.open {
         return;
     }
     if busy(&session, &binoculars) {
@@ -174,6 +189,7 @@ fn busy(session: &HuntSession, binoculars: &Binoculars) -> bool {
 pub fn present(
     mut commands: Commands,
     assets: Res<AssetServer>,
+    selection: Res<HuntSelection>,
     map: Res<MapImage>,
     screen: Res<MapScreen>,
     views: Query<Entity, With<MapView>>,
@@ -193,9 +209,16 @@ pub fn present(
         return;
     };
 
-    let vh = |pixels: f32| Val::Vh(pixels * 100.0 / LINES);
     let share = |value: f32, of: f32| percent(value / of * 100.0);
     let ring = MARKER_RADIUS * 2.0;
+    // The two games colour the map's dots the other way round: Carnivores 2
+    // rings the hunter green and marks the dinosaurs green, Ice Age marks the
+    // animals red (`RADAR.NFO` in each game's `MENU/TXT`).
+    let (hunter, quarry) = if ice_age(&selection) {
+        (Color::srgb(0.85, 0.13, 0.10), Color::srgb(0.10, 0.72, 0.16))
+    } else {
+        (Color::srgb(0.0, 0.58, 0.0), Color::srgb(1.0, 0.16, 0.1))
+    };
 
     commands.spawn((
         HuntWorld,
@@ -218,6 +241,7 @@ pub fn present(
             children![(
                 // `GenerateMapImage`'s window, with the picture in it and the
                 // hunter's ring on top.
+                MapWindow,
                 Node {
                     position_type: PositionType::Absolute,
                     left: share(WINDOW.x, FRAME.x),
@@ -238,9 +262,9 @@ pub fn present(
                         border_radius: BorderRadius::all(percent(50)),
                         ..default()
                     },
-                    // `DrawHMap` rings the hunter in green and puts a red 2 x 2
-                    // dot on the spot itself.
-                    BorderColor::all(Color::srgb(0.0, 0.58, 0.0)),
+                    // `DrawHMap` rings the hunter and puts a 2 x 2 dot on the
+                    // spot itself.
+                    BorderColor::all(hunter),
                     children![(
                         Node {
                             position_type: PositionType::Absolute,
@@ -251,7 +275,7 @@ pub fn present(
                             margin: UiRect::all(vh(-1.5)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(1.0, 0.16, 0.1)),
+                        BackgroundColor(quarry),
                     )],
                 )],
             )],
@@ -276,6 +300,84 @@ pub fn follow(
     for mut node in &mut markers {
         node.left = percent(marker_pixel(position.x, &map) / WINDOW.z * 100.0);
         node.top = percent(marker_pixel(position.z, &map) / WINDOW.z * 100.0);
+    }
+}
+
+/// The console's 480-line space, for the art's own pixel sizes.
+fn vh(pixels: f32) -> Val {
+    Val::Vh(pixels * 100.0 / LINES)
+}
+
+/// Whether the area the hunt is on comes from Ice Age.
+fn ice_age(selection: &HuntSelection) -> bool {
+    matches!(selection.map_area(), Some((MapKind::IceAge, _)))
+}
+
+/// `RadarMode`: the hunted animals as dots on the map, and nothing else
+/// (`RADAR.NFO`). The pool is spawned into the open map's window, so it comes
+/// and goes with the frame.
+pub fn radar(
+    mut commands: Commands,
+    selection: Res<HuntSelection>,
+    map: Res<MapImage>,
+    screen: Res<MapScreen>,
+    animals: Query<(&Transform, &Animal)>,
+    windows: Query<Entity, With<MapWindow>>,
+    mut dots: Query<(&mut Node, &mut Visibility), With<RadarDot>>,
+) {
+    if !screen.open {
+        return;
+    }
+    let radar = selection.radar();
+    if dots.is_empty() {
+        if !radar {
+            return;
+        }
+        let Ok(window) = windows.single() else {
+            return;
+        };
+        let colour = if ice_age(&selection) {
+            Color::srgb(0.85, 0.13, 0.10)
+        } else {
+            Color::srgb(0.10, 0.72, 0.16)
+        };
+        commands.entity(window).with_children(|parent| {
+            for _ in 0..DOTS {
+                parent.spawn((
+                    RadarDot,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: vh(3.0),
+                        height: vh(3.0),
+                        margin: UiRect::all(vh(-1.5)),
+                        ..default()
+                    },
+                    BackgroundColor(colour),
+                    Visibility::Hidden,
+                ));
+            }
+        });
+        return;
+    }
+
+    let marks: Vec<Vec2> = if radar {
+        animals
+            .iter()
+            .filter(|(_, animal)| animal.dead.is_none() && animal.species == selection.target)
+            .map(|(transform, _)| transform.translation.xz())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for (slot, (mut node, mut visibility)) in dots.iter_mut().enumerate() {
+        match marks.get(slot) {
+            Some(position) => {
+                node.left = percent(marker_pixel(position.x, &map) / WINDOW.z * 100.0);
+                node.top = percent(marker_pixel(position.y, &map) / WINDOW.z * 100.0);
+                *visibility = Visibility::Inherited;
+            }
+            None => *visibility = Visibility::Hidden,
+        }
     }
 }
 

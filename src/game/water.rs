@@ -6,7 +6,9 @@
 //! the same: one grid across the area, lifted to each water cell's own height,
 //! shaded by the water shader. Because the height map stores the sea bed as
 //! zero, depth comes from a shoreline distance field, which is what gives the
-//! shader its pale shallows, dark deep water and foam line.
+//! shader its pale shallows, dark deep water and foam line. The shader's vertex
+//! stage lifts the two longest swells on top of that resting height; the mesh
+//! is fine enough (4 m) for them to read as a shape rather than a facet.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
@@ -23,8 +25,18 @@ use crate::game::HuntWorld;
 pub const MAX_DEPTH: f32 = 32.0;
 /// Lift of the surface over the height it is drawn at, so it clears the ground.
 const LIFT: f32 = 0.12;
-/// Spacing of the sea grid, in metres.
-const STEP: f32 = 8.0;
+/// Spacing of the sea grid, in metres. Fine enough for the vertex stage's long
+/// swell to read as a shape rather than a facet.
+const STEP: f32 = 4.0;
+
+/// The originals' water tint, `WaterR/G/B/A` from the three games' startup code
+/// (`Carnivores.cpp`, `C2_Game.cpp`, `CarnivoresIceAge.cpp`): 10, 38, 46, 10.
+/// It is set once and never changed by the map loader, so it is the game's own
+/// water colour rather than a per-area one.
+const WATER_R: u8 = 10;
+const WATER_G: u8 = 38;
+const WATER_B: u8 = 46;
+const WATER_A: u8 = 10;
 
 #[derive(ShaderType, Clone, Copy, Debug, Default)]
 pub struct WaterParams {
@@ -34,18 +46,32 @@ pub struct WaterParams {
     pub time: f32,
     /// Sea level, in metres.
     pub level: f32,
-    pub fog_start: f32,
+    /// Extinction per metre: the sea fades into the haze with the same
+    /// exponential the camera's fog uses.
+    pub fog_density: f32,
+    /// The visibility distance the density was derived from.
     pub fog_end: f32,
     pub pad0: f32,
     pub pad1: f32,
     /// xyz = the sun (or moon) the swell glints with, w = its strength.
     pub sun: Vec4,
     pub fog_colour: Vec4,
+    /// rgb = the sky colour the surface reflects, w = spare.
+    pub sky: Vec4,
+    /// xy = the wind's heading (unit), z = its speed in metres a second,
+    /// w = how far the sun is up, 0 at night and 1 by day. The sea is worked up
+    /// by the wind, so a calm and a gale do not draw the same water.
+    pub wind: Vec4,
+    /// The originals' own water tint, in bytes over 255: the shallow body
+    /// colour the three games start with. The deep end is a darker shade of it.
+    pub tint: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub struct WaterExtension {
-    /// Water mask and depth per cell: red is depth, green marks water.
+    /// Water mask and shore distance per cell: red is metres to dry land over
+    /// `MAX_DEPTH`, green marks water. The height map stores the sea bed as
+    /// zero, so the distance to the bank stands in for depth.
     #[texture(110)]
     #[sampler(111)]
     pub cells: Option<Handle<Image>>,
@@ -55,6 +81,12 @@ pub struct WaterExtension {
 }
 
 impl MaterialExtension for WaterExtension {
+    /// The same file carries the vertex stage, which lifts the long swell the
+    /// grid can actually carry; the fragment stage keeps the chop and ripples.
+    fn vertex_shader() -> ShaderRef {
+        "shaders/water.wesl".into()
+    }
+
     fn fragment_shader() -> ShaderRef {
         "shaders/water.wesl".into()
     }
@@ -66,9 +98,33 @@ pub type WaterMaterial = ExtendedMaterial<StandardMaterial, WaterExtension>;
 #[derive(Resource)]
 pub struct WaterSurface(pub Handle<WaterMaterial>);
 
+/// The live sea's surface height per cell, lifted by [`LIFT`] exactly as the
+/// mesh is, so anything that meets the water lands on the surface rather than
+/// on the bed under it: a rain splash on a lake used to open below the sheet,
+/// because the height map reports the lake's floor there.
+#[derive(Resource)]
+pub struct SeaSurface {
+    levels: Vec<f32>,
+    cells: usize,
+    half: f32,
+}
+
+impl SeaSurface {
+    /// Height of the water at a world point. It is the level of the nearest
+    /// water cell, so on land it reports that shoreline's height — callers ask
+    /// only where the map says there is water.
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        let cell = |value: f32| {
+            (((value + self.half) / crate::game::terrain::CELL_SIZE).floor().max(0.0) as usize)
+                .min(self.cells - 1)
+        };
+        self.levels[cell(z) * self.cells + cell(x)] + LIFT
+    }
+}
+
 /// The sea for one area, baked from its map.
 struct Sea {
-    /// Red is depth over [`MAX_DEPTH`], green marks water.
+    /// Red is the distance to dry land over [`MAX_DEPTH`], green marks water.
     cells: Vec<u8>,
     /// Surface height of every cell: a water cell's own level, or the level of
     /// the nearest water cell. Dry cells borrow the nearest level so the
@@ -237,6 +293,31 @@ impl Sea {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_surface_follows_the_meshs_cells() {
+        // Two cells a side: one lake at a metre, the rest at three. The reading
+        // is the mesh's own level plus its lift, and a point past the map
+        // clamps to the edge cell instead of panicking.
+        let cells = 2;
+        let step = crate::game::terrain::CELL_SIZE;
+        let mut levels = vec![3.0; cells * cells];
+        levels[0] = 1.0;
+        let sea = SeaSurface {
+            levels,
+            cells,
+            half: step,
+        };
+
+        assert!((sea.height(-1.0, -1.0) - (1.0 + LIFT)).abs() < 1e-6);
+        assert!((sea.height(1.0, 1.0) - (3.0 + LIFT)).abs() < 1e-6);
+        assert!((sea.height(999.0, -999.0) - (3.0 + LIFT)).abs() < 1e-6);
+    }
+}
+
 /// Spawns the sea for one area.
 pub fn spawn(
     commands: &mut Commands,
@@ -246,10 +327,11 @@ pub fn spawn(
     map: &AreaMap,
     fog: (Color, f32, f32),
 ) {
+    commands.remove_resource::<SeaSurface>();
     let Some(sea) = Sea::bake(map) else {
         return;
     };
-    let (fog_colour, fog_start, fog_end) = fog;
+    let (fog_colour, _fog_start, fog_end) = fog;
     let linear = fog_colour.to_linear();
     let material = materials.add(WaterMaterial {
         base: StandardMaterial {
@@ -269,12 +351,20 @@ pub fn spawn(
                 cells: map.cells as f32,
                 time: 0.0,
                 level: sea.level,
-                fog_start,
+                fog_density: 3.912 / fog_end.max(1.0),
                 fog_end,
                 pad0: 0.0,
                 pad1: 0.0,
                 sun: Vec4::new(-0.55, 0.72, 0.42, 1.0).normalize(),
                 fog_colour: Vec4::new(linear.red, linear.green, linear.blue, 1.0),
+                sky: Vec4::new(0.30, 0.48, 0.72, 1.0),
+                wind: Vec4::new(0.62, 0.78, 0.0, 0.0),
+                tint: Vec4::new(
+                    WATER_R as f32 / 255.0,
+                    WATER_G as f32 / 255.0,
+                    WATER_B as f32 / 255.0,
+                    WATER_A as f32 / 255.0,
+                ),
             },
         },
     });
@@ -287,6 +377,11 @@ pub fn spawn(
         NotShadowCaster,
     ));
     commands.insert_resource(WaterSurface(material));
+    commands.insert_resource(SeaSurface {
+        levels: sea.levels.clone(),
+        cells: map.cells,
+        half: map.half(),
+    });
 }
 
 /// Advances the sea's swell clock.
@@ -303,6 +398,27 @@ pub fn animate(
         material.extension.params.time = time.elapsed_secs();
         // The glint follows the sun across the sky, and the moon after it.
         material.extension.params.sun = climate.glint();
+        // So does the haze the sea fades into, and how far out it does it.
+        let fog = climate.haze().to_linear();
+        let (_, end) = climate.draw_range();
+        material.extension.params.fog_colour = Vec4::new(fog.red, fog.green, fog.blue, 1.0);
+        material.extension.params.fog_density = climate.fog_density();
+        material.extension.params.fog_end = end;
+        // The sea mirrors the sky above it: the zenith it reflects follows the
+        // hour and the weather the same way the dome does.
+        let sky = climate.palette().zenith.to_linear();
+        material.extension.params.sky = Vec4::new(sky.red, sky.green, sky.blue, 1.0);
+        // The sea follows the wind the sky, the fall and the animals share: its
+        // heading sets which way the swell runs, its speed how steep the crests
+        // stand and how much of them the wind tears white.
+        let wind = climate.wind_vector();
+        let speed = wind.length().max(0.001);
+        // The sea is lit by the sky, and the sky goes out at night: the body
+        // colour and the reflection are daytime shades, so they are scaled by
+        // how far the sun is up rather than glowing after dusk.
+        let daylight = (climate.sun_direction().y * 6.0).clamp(0.0, 1.0);
+        material.extension.params.wind =
+            Vec4::new(wind.x / speed, wind.z / speed, speed, daylight);
     }
 }
 

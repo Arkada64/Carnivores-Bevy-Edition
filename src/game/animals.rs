@@ -5,6 +5,8 @@ use std::sync::Arc;
 use bevy::prelude::*;
 
 use crate::content;
+use crate::game::audio::{self, StepVoices};
+use crate::game::climate::Climate;
 use crate::game::dino::{self, Model};
 use crate::game::player::Player;
 use crate::game::terrain::{ActiveTerrain, MapKind};
@@ -80,6 +82,15 @@ const SENSITIVITY: f32 = 1.0;
 const HEARD_ALARM: f32 = 12.0;
 /// An animal that has started to charge gives up past this distance.
 const CHARGE_RANGE: f32 = 25.0;
+/// How far a poacher looks for a dinosaur to put down.
+const POACHER_REACH: f32 = 150.0;
+/// The reach of the DB shotgun he carries, and the seconds between shots.
+const POACHER_SHOT: f32 = 32.0;
+const POACHER_RELOAD: f32 = 2.6;
+/// A hunter this close is the poacher's nearer target.
+const POACHER_PLAYER_REACH: f32 = 55.0;
+/// One hunt in four has a poacher working the island.
+const POACHER_CHANCE: f32 = 0.25;
 /// Seconds a predator stands and faces the hunter when it first notices him:
 /// `State = 2` in the console, where the T-Rex sees or screams and the raptor
 /// jumps on the spot before either charge begins.
@@ -122,6 +133,8 @@ pub struct Animal {
     pub state_age: f32,
     /// Gait phase, used for the walk bob.
     pub walk: f32,
+    /// Metres walked since the last footfall.
+    pub step: f32,
     /// Metres per second actually travelled last frame. The animations follow
     /// this rather than the activity, so an animal held at its slot or at the
     /// water's edge stands still instead of walking on the spot.
@@ -150,6 +163,30 @@ pub struct Animal {
     pub dead: Option<f32>,
     /// Seconds since it fell, which is what the topple is paced by.
     pub fallen: f32,
+    /// The model's own height in metres: the transport needs it to hang the
+    /// body clear of its magnet.
+    pub height: f32,
+    /// The model's lowest corner in its own axes, so a body that topples can be
+    /// rested on that corner instead of sinking its flank into the terrain.
+    pub low: Vec2,
+    /// Where the body came to rest, so the topple keeps it where it stood.
+    pub rest: Vec3,
+    /// Whether [`Animal::rest`] has been taken yet.
+    pub settled: bool,
+    /// Set once the transport's magnet has the body: it owns the transform from
+    /// then on, and the death topple stops writing over it.
+    pub carried: bool,
+    /// Tranquilized rather than killed: it lies where the dart dropped it, and
+    /// holds the model's own sleep clip instead of the death one.
+    pub asleep: bool,
+    /// The animal that brought the hunter down stands over him and feeds, as
+    /// the console's `AddDeadBody` leaves it doing.
+    pub feasting: bool,
+    /// Seconds this wound keeps marking the ground. Zero for an unhurt animal;
+    /// see [`crate::game::blood`].
+    pub bleeding: f32,
+    /// Seconds until the next drop falls, counted only while it is moving.
+    pub drip: f32,
 }
 
 impl Animal {
@@ -186,6 +223,7 @@ impl Animal {
             activity: Activity::Idle,
             state_age: 0.0,
             walk: 0.0,
+            step: 0.0,
             gait: 0.0,
             fright: 0.0,
             altitude,
@@ -201,6 +239,16 @@ impl Animal {
             slide_dir: Vec2::ZERO,
             dead: None,
             fallen: 0.0,
+            height: model_height,
+            // A model with no art still needs a sensible flank to fall on.
+            low: Vec2::new(-0.7, 0.0),
+            rest: Vec3::ZERO,
+            settled: false,
+            carried: false,
+            asleep: false,
+            feasting: false,
+            bleeding: 0.0,
+            drip: 0.0,
         }
     }
 }
@@ -232,6 +280,8 @@ pub struct Herd {
 pub struct Herds {
     pub groups: Vec<Herd>,
     rng: Rng,
+    /// Dinosaurs a poacher reached this frame, put down after the loop.
+    pub strikes: Vec<Entity>,
 }
 
 /// Ambient creatures every island carries: `PlaceCharacters` spawns
@@ -269,9 +319,12 @@ fn ambient_pool(kind: MapKind) -> &'static [usize] {
         content::DIMETRODON,
         content::BRACHIOSAURUS,
     ];
+    // Ice Age's wildlife is its own: the Archaeopteryx, out of `Archeo.car`.
+    const ICE_AGE: [usize; 1] = [content::ARCHAEOPTERYX];
     match kind {
         MapKind::Carnivores => &CARNIVORES,
-        MapKind::Carnivores2 | MapKind::IceAge => &CARNIVORES2,
+        MapKind::Carnivores2 => &CARNIVORES2,
+        MapKind::IceAge => &ICE_AGE,
     }
 }
 
@@ -280,6 +333,7 @@ fn hover_height(species: usize) -> f32 {
     match species {
         content::DIMORPHODON => 16.0,
         content::PTERANODON => 22.0,
+        content::ARCHAEOPTERYX => 9.0,
         _ => 0.0,
     }
 }
@@ -290,13 +344,17 @@ fn hover_height(species: usize) -> f32 {
 fn flight_band(species: usize) -> (f32, f32) {
     match species {
         content::PTERANODON => (18.0, 40.0),
+        content::ARCHAEOPTERYX => (7.0, 20.0),
         _ => (14.0, 32.0),
     }
 }
 
 /// Populates the island the way `PlaceCharacters` does: first a handful of
 /// ambient creatures close around the hunter, then the quarry spread across
-/// the whole island. Returns the number of huntable animals, which the HUD
+/// the whole island. The four small quarry starters are drawn from the
+/// island's roster, so its grade decides what lives there; the quarry the
+/// hunter picked always comes, whatever its grade. The ambient beds are the
+/// map kind's own list. Returns the number of huntable animals, which the HUD
 /// shows as the trophy goal.
 pub fn spawn_animals(
     commands: &mut Commands,
@@ -307,6 +365,7 @@ pub fn spawn_animals(
     spawn: Vec3,
     limit: f32,
     target: usize,
+    roster: &[usize],
     height: &dyn Fn(f32, f32) -> f32,
     water: &dyn Fn(f32, f32) -> bool,
 ) -> u32 {
@@ -348,14 +407,21 @@ pub fn spawn_animals(
     }
     let ambients = groups.len();
 
-    let small = small_species(kind);
+    // The starters are the island's own small animals: its roster, not the
+    // map kind's list, because a shared herbivore still has to belong to the
+    // island's game to be stocked on it.
+    let small: Vec<usize> = small_species(kind)
+        .iter()
+        .copied()
+        .filter(|species| roster.contains(species))
+        .collect();
     let count = if target == content::TYRANNOSAURUS_REX {
         5
     } else {
         QUARRY
     };
     for index in 0..count {
-        let species = if index < QUARRY_STARTERS {
+        let species = if index < QUARRY_STARTERS && !small.is_empty() {
             small[pick(&mut rng, small.len())]
         } else {
             target
@@ -389,13 +455,47 @@ pub fn spawn_animals(
         quarry += 1;
     }
 
+    // A poacher is a rare visitor, and not part of the day's bag: he is on the
+    // island for its trophies, not to be one.
+    if rng.next_f32() < POACHER_CHANCE {
+        if let Some(position) = place_on_land(
+            height,
+            water,
+            limit,
+            &mut rng,
+            spawn.xz(),
+            limit - 80.0,
+            Some((spawn.xz(), 70.0)),
+        ) {
+            let visual = visual_for(content::POACHER, kind, &mut loaded, materials, images);
+            let herd = groups.len();
+            spawn_animal(
+                commands,
+                meshes,
+                materials,
+                content::POACHER,
+                position,
+                rng.next_f32() * TAU,
+                herd,
+                Vec2::ZERO,
+                0.0,
+                visual,
+            );
+            groups.push(resting_group(position, &mut rng));
+        }
+    }
+
     info!(
         ambients,
         quarry,
         target_species = %content::SPECIES[target].name,
         "island populated"
     );
-    commands.insert_resource(Herds { groups, rng });
+    commands.insert_resource(Herds {
+        groups,
+        rng,
+        strikes: Vec::new(),
+    });
     quarry
 }
 
@@ -578,6 +678,14 @@ fn spawn_animal(
     let info = &content::SPECIES[species];
     let model_height = visual.as_ref().map_or(3.0, |art| art.model.height);
     let mut animal = Animal::new(species, model_height, heading, herd, offset, altitude);
+    if let Some(art) = visual.as_ref() {
+        // How far the model reaches below its origin on each axis, in its own
+        // axes: measured once, so the topple is cheap.
+        animal.low = art.model.vertices.iter().fold(
+            Vec2::new(f32::MAX, f32::MAX),
+            |low, vertex| Vec2::new(low.x.min(vertex[0]), low.y.min(vertex[1])),
+        );
+    }
     if let Some(flight) = animal.flight.as_mut() {
         flight.target = position.xz();
     }
@@ -608,6 +716,11 @@ fn spawn_animal(
                     parts: built.parts,
                     animation: 0,
                     phase: 0.0,
+                    previous: 0,
+                    previous_phase: 0.0,
+                    blend: 1.0,
+                    die: art.model.find_animation(&["die"]),
+                    sleep: art.model.find_animation(&["slp", "sleep"]),
                 },
             ));
             if let Some((material, mesh)) = built.cutout {
@@ -637,7 +750,23 @@ pub struct DinoVisual {
     pub parts: Vec<(Handle<Mesh>, Vec<usize>)>,
     pub animation: usize,
     pub phase: f32,
+    /// The clip on its way out, and where in it the fade left it. A clip change
+    /// is a cut without these: the phones' clips start on very different poses,
+    /// so a walk became a run in one frame and the animal jerked.
+    pub previous: usize,
+    pub previous_phase: f32,
+    /// How far the fade from `previous` to `animation` has run, 0 to 1.
+    pub blend: f32,
+    /// The model's own death clip (`Par_die`, `Tx_die1`, ...), looked up once.
+    /// Every species in all three games has one.
+    pub die: Option<usize>,
+    /// Its sleep clip (`Par_slp`), which a tranquilized animal holds.
+    pub sleep: Option<usize>,
 }
+
+/// Seconds a clip change takes to cross-fade. Long enough to read as a change
+/// of gait rather than a cut, short enough that a charge still lands.
+const CROSSFADE: f32 = 0.28;
 
 /// Advances each animal's vertex animation and swaps clips when its activity
 /// changes. The CAR data stores absolute poses, so this only rewrites positions.
@@ -649,15 +778,29 @@ pub fn animate_dinos(
     let dt = time.delta_secs().min(0.1);
     let elapsed = time.elapsed_secs();
     for (animal, mut visual) in &mut animals {
-        let wanted = animation_for(&visual.model, animal, elapsed);
+        let wanted = animation_for(&visual, animal, elapsed);
         if wanted != visual.animation {
+            // The outgoing clip keeps running through the fade, so the animal
+            // eases out of the pose it was in instead of jumping to the new
+            // clip's first frame.
+            visual.previous = visual.animation;
+            visual.previous_phase = visual.phase;
             visual.animation = wanted;
             visual.phase = 0.0;
+            visual.blend = 0.0;
         } else {
             visual.phase += dt;
         }
-        let looping = animal.dead.is_none();
-        let positions = visual.model.pose(wanted, visual.phase, looping);
+        visual.previous_phase += dt;
+        visual.blend = (visual.blend + dt / CROSSFADE).min(1.0);
+        // A death clip plays once and holds its last frame; a sleeper keeps
+        // breathing, and everything alive loops.
+        let looping = animal.dead.is_none() || animal.asleep;
+        let mut positions = visual.model.pose(wanted, visual.phase, looping);
+        if visual.blend < 1.0 {
+            let from = visual.model.pose(visual.previous, visual.previous_phase, looping);
+            positions = blend_poses(&from, &positions, visual.blend);
+        }
         for (handle, corners) in &visual.parts {
             if let Some(mut mesh) = meshes.get_mut(handle) {
                 mesh.insert_attribute(
@@ -672,9 +815,60 @@ pub fn animate_dinos(
     }
 }
 
-fn animation_for(model: &Model, animal: &Animal, elapsed: f32) -> usize {
+/// Mixes two poses: `k` of the way from `from` to `to`, eased so the change
+/// starts and ends gently rather than at a constant rate.
+fn blend_poses(from: &[[f32; 3]], to: &[[f32; 3]], k: f32) -> Vec<[f32; 3]> {
+    let k = k.clamp(0.0, 1.0);
+    let k = k * k * (3.0 - 2.0 * k);
+    to.iter()
+        .zip(from)
+        .map(|(to, from)| {
+            [
+                from[0] + (to[0] - from[0]) * k,
+                from[1] + (to[1] - from[1]) * k,
+                from[2] + (to[2] - from[2]) * k,
+            ]
+        })
+        .collect()
+}
+
+/// Puts down whatever a poacher reached this frame. The island's animals are
+/// his work, so they fall without a trophy or a point to the hunter.
+pub fn poacher_strikes(mut herds: ResMut<Herds>, mut animals: Query<&mut Animal>) {
+    for entity in herds.strikes.drain(..) {
+        let Ok(mut animal) = animals.get_mut(entity) else {
+            continue;
+        };
+        if animal.dead.is_some() {
+            continue;
+        }
+        animal.health = 0.0;
+        animal.dead = Some(crate::game::player::CORPSE_HOLD);
+        animal.asleep = false;
+    }
+}
+
+fn animation_for(visual: &DinoVisual, animal: &Animal, elapsed: f32) -> usize {
+    let model = &visual.model;
+    // A tranquilized animal is asleep, not dead: it holds its own sleep clip
+    // (`DIM_SLP`) for as long as the drug lasts.
+    if animal.asleep {
+        if let Some(index) = visual.sleep {
+            return index;
+        }
+    }
     if animal.dead.is_some() {
-        if let Some(index) = model.find_animation(&["die"]) {
+        if let Some(index) = visual.die {
+            return index;
+        }
+    }
+    // The killer feeds on the kill while the hunter's camera turns over him.
+    if animal.feasting {
+        // The three games name the bite differently: `Vel_eat`, `Tx_kill` and
+        // the Ice Age predators' `Sn_hero` are all the kill it feeds from, and
+        // looking for only the first three left the T-Rex and every Ice Age
+        // killer walking on the spot over the body.
+        if let Some(index) = model.find_animation(&["eat", "fed", "bit", "atk", "kill", "hero"]) {
             return index;
         }
     }
@@ -726,10 +920,16 @@ fn animation_for(model: &Model, animal: &Animal, elapsed: f32) -> usize {
         return index;
     }
     // A walker with no walk clip still has to move: the nearest thing to it is a
-    // run, then a calm stance rather than a frozen stride.
-    model
-        .find_animation(&["run", "wlk", "walk"])
-        .unwrap_or_else(|| calm_clip(model))
+    // run, then a calm stance rather than a frozen stride. The phones' numbered
+    // tables put the walk first, which is the one clip that is right here, so
+    // they keep it rather than dropping to the calm pose that stands them still.
+    model.find_animation(&["run", "wlk", "walk"]).unwrap_or_else(|| {
+        if model.animations.iter().enumerate().any(|(index, _)| !model.named_clip(index)) {
+            0
+        } else {
+            calm_clip(model)
+        }
+    })
 }
 
 /// Metres per second below which a walker counts as standing. Well under the
@@ -739,13 +939,19 @@ const WALKING: f32 = 0.12;
 
 /// The first clip that is neither a gait nor a death, for a model with no idle
 /// animation of its own: holding a stance reads better than walking on the spot.
+///
+/// A phone character names none of its clips — they are `<species>_animation_0`
+/// and up — so there is nothing to rule out by name and the first one is the
+/// walk. Those models hold their calmest clip instead, read off the motion.
 fn calm_clip(model: &Model) -> usize {
-    model
+    let named = model
         .animations
         .iter()
-        .position(|clip| {
+        .enumerate()
+        .find(|(index, clip)| {
             let name = clip.name.to_ascii_lowercase();
-            !clip.frames.is_empty()
+            model.named_clip(*index)
+                && !clip.frames.is_empty()
                 && ![
                     "slp", "die", "walk", "wlk", "run", "fly", "glid", "swim", "swm", "fall",
                     "sld", "jmp",
@@ -753,7 +959,8 @@ fn calm_clip(model: &Model) -> usize {
                 .iter()
                 .any(|key| name.contains(key))
         })
-        .unwrap_or(0)
+        .map(|(index, _)| index);
+    named.unwrap_or_else(|| model.calm_clip())
 }
 
 /// A resting clip to show while standing: the model's idle, look, sniff or feed
@@ -783,7 +990,16 @@ fn resting_clip(model: &Model, species: usize, elapsed: f32) -> Option<usize> {
         }
     }
     if count == 0 {
-        return None;
+        // A phone character names none of its clips. It has still poses all the
+        // same — an idle, a sleep — so the turn is taken through the clips that
+        // barely move instead of freezing on one forever.
+        let calm = model.calm_clips();
+        if calm.is_empty() {
+            return None;
+        }
+        let slot = (elapsed / EVERY) as u64;
+        let pick = (slot.wrapping_mul(0x9E37_79B9) ^ ((species as u64) << 17)) % calm.len() as u64;
+        return Some(calm[pick as usize]);
     }
     let slot = (elapsed / EVERY) as u64;
     // Species and slot pick the clip, so neighbouring animals are not in step.
@@ -818,7 +1034,7 @@ pub fn roam_herds(
         None => world::terrain_height(x, z) < 0.85,
     };
 
-    let Herds { groups, rng } = &mut *herds;
+    let Herds { groups, rng, .. } = &mut *herds;
     for herd in groups.iter_mut() {
         herd.alarm = (herd.alarm - dt).max(0.0);
         herd.timer -= dt;
@@ -882,9 +1098,18 @@ pub fn behave(
     mut session: ResMut<HuntSession>,
     selection: Res<HuntSelection>,
     terrain: Option<Res<ActiveTerrain>>,
+    climate: Res<Climate>,
+    assets: Res<AssetServer>,
+    mut steps: ResMut<StepVoices>,
     player: Query<&Transform, (With<Player>, Without<Animal>)>,
     mut herds: ResMut<Herds>,
-    mut animals: Query<(Entity, &mut Animal, &mut Transform, Option<&MenuAnimal>)>,
+    mut animals: Query<(
+        Entity,
+        &mut Animal,
+        &mut Transform,
+        Option<&MenuAnimal>,
+        Option<&DinoVisual>,
+    )>,
     mut last_shots: Local<u32>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -913,7 +1138,7 @@ pub fn behave(
     }
     let fired = session.shots != *last_shots;
     *last_shots = session.shots;
-    let noise = weapon_noise(selection.weapon);
+    let noise = crate::game::armoury::noise(session.weapon);
     if fired {
         for herd in &mut herds.groups {
             if herd.center.distance(player_pos.xz()) < noise {
@@ -923,15 +1148,69 @@ pub fn behave(
         }
     }
 
-    for (entity, mut animal, mut transform, menu_animal) in &mut animals {
+    // Where the island's dinosaurs stand this frame, so a poacher can pick his
+    // quarry from them before the loop starts moving the herds.
+    let mut dinos: Vec<(Entity, Vec3)> = Vec::new();
+    for (entity, animal, transform, _, _) in animals.iter() {
+        if animal.species != content::POACHER && animal.dead.is_none() {
+            dinos.push((entity, transform.translation));
+        }
+    }
+
+    for (entity, mut animal, mut transform, menu_animal, visual) in &mut animals {
         if let Some(remaining) = animal.dead {
             let remaining = (remaining - dt).max(0.0);
             animal.dead = Some(remaining);
+            if animal.carried {
+                // The magnet has it: the transport owns the transform now, so
+                // the topple must not drag the body back down to the ground.
+                if remaining <= 0.0 {
+                    commands.entity(entity).despawn();
+                }
+                continue;
+            }
+            if !animal.settled {
+                animal.rest = transform.translation;
+                animal.settled = true;
+            }
             animal.fallen += dt;
-            let roll = (animal.fallen / 1.1).clamp(0.0, 1.0) * FRAC_PI_2;
-            transform.rotation =
-                Quat::from_rotation_y(animal.heading)
+            // A flier dies in the air and drops out of it: its model carries
+            // only wing beats, so there is no death clip to lay it out, and the
+            // originals leave no body behind — it falls and is gone, instead of
+            // hanging where the wings were or standing on the ground.
+            if animal.flight.is_some() {
+                let ground = height(animal.rest.x, animal.rest.z);
+                let drop = 0.5 * 9.81 * animal.fallen * animal.fallen;
+                let y = (animal.rest.y - drop).max(ground);
+                transform.translation = Vec3::new(animal.rest.x, y, animal.rest.z);
+                transform.rotation = Quat::from_rotation_y(animal.heading)
+                    * Quat::from_rotation_z(animal.fallen * 2.8);
+                if y <= ground + 0.05 || remaining <= 0.0 {
+                    commands.entity(entity).despawn();
+                }
+                continue;
+            }
+            // The models carry their own death and sleep clips (`Par_die`,
+            // `Tx_die1`, `Rap_slp`), and those clips are what the console
+            // played: they lay the animal out on the ground themselves. The
+            // rigid topple below is only for a model that has neither.
+            let posed = visual.is_some_and(|visual| visual.die.is_some() || animal.asleep);
+            if posed {
+                transform.translation = animal.rest;
+                transform.rotation = Quat::from_rotation_y(animal.heading);
+            } else {
+                let roll = (animal.fallen / 1.1).clamp(0.0, 1.0) * FRAC_PI_2;
+                // The topple turns the model about its feet, which swings the
+                // body over onto one flank. Without a lift that flank goes
+                // through the terrain — the whole animal used to sink halfway
+                // in. Raising it by the drop of its lowest corner for the angle
+                // it has reached keeps that corner on the ground all the way
+                // over.
+                let drop = animal.low.x * roll.sin() + animal.low.y * roll.cos();
+                transform.translation = animal.rest - Vec3::Y * drop;
+                transform.rotation = Quat::from_rotation_y(animal.heading)
                     * Quat::from_rotation_z(roll);
+            }
             if remaining <= 0.0 {
                 commands.entity(entity).despawn();
             }
@@ -954,6 +1233,35 @@ pub fn behave(
         }
         let to_player = player_pos - position;
         let distance = to_player.length();
+        // A poacher hunts the island's dinosaurs and, when the hunter is the
+        // nearer target, the hunter. `chase` is the point his run aims at.
+        let poacher = animal.species == content::POACHER;
+        let mut chase = player_pos;
+        let mut chase_prey: Option<Entity> = None;
+        if poacher {
+            let mut nearest = POACHER_REACH;
+            for &(prey, at) in &dinos {
+                if prey == entity {
+                    continue;
+                }
+                let gap = at.distance(position);
+                if gap < nearest {
+                    nearest = gap;
+                    chase_prey = Some(prey);
+                    chase = at;
+                }
+            }
+            if distance < nearest.min(POACHER_PLAYER_REACH) {
+                chase_prey = None;
+                chase = player_pos;
+            } else if chase_prey.is_none() {
+                // Nothing within reach: he works his own ground until he
+                // crosses a trail again.
+                chase = position;
+            }
+        }
+        let to_chase = chase - position;
+        let chase_gap = to_chase.length();
         let behaviour = animal.behaviour;
         let forward = Vec3::new(-animal.heading.sin(), 0.0, -animal.heading.cos());
         let (herd_center, herd_alarm) = herds
@@ -983,12 +1291,16 @@ pub fn behave(
             if selection.equipped(content::COVER_SCENT) {
                 senses.smell /= content::EQUIPMENT[content::COVER_SCENT].score;
             }
+            // The weather shortens every sense: an animal sees, smells and
+            // hears the hunter through whatever is falling between them.
+            let weather = climate.senses();
+            senses.look /= weather.look;
+            senses.smell /= weather.smell;
             let toward = Vec3::new(to_player.x, 0.0, to_player.z).normalize_or_zero();
             let k_r = distance / 30.0 * 2.5 / (1.5 + SENSITIVITY);
             if k_r <= 2.0 {
                 let klook = -forward.dot(toward);
-                let wind = Vec3::new(session.wind_angle.sin(), 0.0, -session.wind_angle.cos());
-                let kwind = wind.dot(toward) * session.wind_speed / 10.0;
+                let kwind = climate.wind_vector().dot(toward) / 10.0;
 
                 let mut k_look = k_r * ((klook + 3.0) / 3.0) / senses.look;
                 if !sight_blocked(&height, position + Vec3::Y * 1.7, player_pos) {
@@ -1009,7 +1321,7 @@ pub fn behave(
             }
 
             // Gunfire is heard through the species' own hearing.
-            if fired && distance < noise * senses.hear {
+            if fired && distance < noise * senses.hear * weather.hear {
                 fright = fright.max(HEARD_ALARM);
             }
         }
@@ -1058,6 +1370,14 @@ pub fn behave(
             Activity::Idle
         };
 
+        // A poacher keeps his own counsel: whatever he has found, he goes for
+        // it, and the hunter is just one more animal on the island to him.
+        let next = if poacher && (chase_prey.is_some() || distance < POACHER_PLAYER_REACH) {
+            Activity::Charge
+        } else {
+            next
+        };
+
         if next != animal.activity {
             let charging = next == Activity::Charge && animal.activity != Activity::Charge;
             animal.activity = next;
@@ -1079,15 +1399,68 @@ pub fn behave(
         animal.spotted = (animal.spotted - dt).max(0.0);
         animal.leap = (animal.leap - dt).max(0.0);
         animal.slide = (animal.slide - dt).max(0.0);
+        // A poacher shoots: the DB shotgun he carries reaches across a clearing,
+        // so the hunter has to break his line instead of waiting for a bite.
+        // Every other animal still has to reach him.
+        let reach = if poacher {
+            POACHER_SHOT
+        } else {
+            bite_reach(animal.scale)
+        };
+        // The camera is the hunter's eye, 1.7 m above his feet: the console
+        // compared `PlayerY`, which is where he stands.
+        let level = if poacher {
+            14.0
+        } else {
+            1.2 + animal.scale
+        };
+        let loaded = !poacher || animal.attack_in <= 0.0;
         if animal.activity == Activity::Charge
             && animal.spotted <= 0.0
-            && to_player.xz().length() < bite_reach(animal.scale)
-            // The camera is the hunter's eye, 1.7 m above his feet: the
-            // console compared `PlayerY`, which is where he stands.
-            && (player_pos.y - position.y - EYE_HEIGHT).abs() < 1.2 + animal.scale
+            && chase_gap < reach
+            && (chase.y - position.y - EYE_HEIGHT).abs() < level
+            && loaded
         {
-            session.health = 0.0;
-            session.hit_flash = 0.8;
+            if poacher {
+                animal.attack_in = POACHER_RELOAD;
+                // His gun is out there with him, so the report has to come
+                // from where he stands and fall away as the hunter moves off.
+                audio::play_at(
+                    &mut commands,
+                    assets.load("original/c2/WEAPONS/shotgun_1.wav"),
+                    position,
+                    0.75,
+                    audio::GUNSHOT_RANGE,
+                    player_pos,
+                );
+                // ...and his blast has to be seen where the report came from:
+                // a man shooting at the hunter with no flash read as a noise.
+                session.poacher_blast =
+                    Some(position + forward * 0.6 + Vec3::Y * 1.45 * animal.scale.max(0.9));
+            }
+            if let Some(prey) = chase_prey {
+                // A poacher's kill, not the hunter's: the animal goes down
+                // where it stands and no shot is ever taken for it.
+                herds.strikes.push(prey);
+            } else {
+                // `AddDeadBody` lays a body in front of the killer — 170 units
+                // out, 200 for the Spinosaurus, 320 for the Ceratosaurus and
+                // right under the Tyrannosaurus — and the demo camera orbits
+                // that body, not the hunter.
+                let out = match animal.species {
+                    8 => 200.0,  // Spinosaurus
+                    9 => 320.0,  // Ceratosaurus
+                    content::TYRANNOSAURUS_REX => 0.0,
+                    _ => 170.0,
+                } / 128.0;
+                session.death_at = position + forward * out * animal.scale;
+                session.death_from = position;
+                session.health = 0.0;
+                session.hit_flash = 0.8;
+                session.death_time = 0.0;
+                session.killer_species = Some(animal.species);
+                animal.feasting = true;
+            }
         }
 
         let mut direction = Vec3::ZERO;
@@ -1099,7 +1472,7 @@ pub fn behave(
                 // heading, not down the bearing to the hunter: the animal turns,
                 // then runs, so its charge arcs in and can overshoot instead of
                 // sliding sideways while its legs point elsewhere.
-                let flat = Vec3::new(to_player.x, 0.0, to_player.z).normalize_or_zero();
+                let flat = Vec3::new(to_chase.x, 0.0, to_chase.z).normalize_or_zero();
                 let mut want = (-flat.x).atan2(-flat.z);
                 if animal.spotted > 0.0 {
                     // `State = 2`: it has just noticed him, so it stands and
@@ -1117,7 +1490,7 @@ pub fn behave(
                     // starts its run from far out weaves on the way in, which is
                     // what walks it around to the hunter's side.
                     let small = animal.scale < 1.0;
-                    if distance > if small { 6.4 } else { 22.0 } {
+                    if chase_gap > if small { 6.4 } else { 22.0 } {
                         let weave = if small { 0.5 } else { 1.0 / 6.0 };
                         want += (time.elapsed_secs() / 0.824).sin() * weave;
                     }
@@ -1127,7 +1500,7 @@ pub fn behave(
                     let factor = (2.0 - 2.0 * error / PI).clamp(0.0, 1.0);
                     // Close in, a predator that is off its line comes round on
                     // the spot: walking on would orbit the hunter for ever.
-                    let close = distance < bite_reach(animal.scale) + 0.8;
+                    let close = chase_gap < bite_reach(animal.scale) + 0.8;
                     speed = if close && error > 0.7 {
                         0.0
                     } else if error < 1.0 {
@@ -1147,7 +1520,7 @@ pub fn behave(
                     // itself the last few metres.
                     if small
                         && animal.attack_in <= 0.0
-                        && (3.4..5.4).contains(&distance)
+                        && (3.4..5.4).contains(&chase_gap)
                         && error < 0.25
                     {
                         animal.leap = LEAP_TIME;
@@ -1226,6 +1599,46 @@ pub fn behave(
         // animal meant to take. A dino stopped short of its slot, or sliding
         // nowhere along a shoreline, must not keep a stride going.
         animal.gait = transform.translation.xz().distance(position.xz()) / dt.max(1e-4);
+
+        // One footfall per stride. A herd crossing a ridge now announces
+        // itself before it comes over, and a big animal's tread carries
+        // further than a small one's patter.
+        if animal.dead.is_none()
+            && !animal.asleep
+            && animal.flight.is_none()
+            && animal.gait > 0.2
+        {
+            let stride = (1.0 + animal.height * 0.7).clamp(1.0, 4.0);
+            animal.step += animal.gait * dt;
+            if animal.step >= stride {
+                animal.step -= stride;
+                // The originals' own footfall, pitched to the animal: dry
+                // boots on land, and the water splashes only for a foot that
+                // actually went into water.
+                let wet_ground = wet(position.x, position.z);
+                if let Some((voice, speed)) = steps.step(animal.height, wet_ground) {
+                    let volume = (0.20 + animal.height * 0.085).clamp(0.2, 0.72);
+                    let range = (30.0 + animal.height * 18.0).clamp(30.0, 180.0);
+                    audio::play_at_pitch(
+                        &mut commands,
+                        voice,
+                        transform.translation,
+                        volume,
+                        range,
+                        player_pos,
+                        speed,
+                    );
+                    session.footfalls += 1;
+                    if wet_ground {
+                        session.splash_steps += 1;
+                    }
+                }
+            }
+        } else if animal.gait <= 0.2 {
+            // A stopped animal starts its next stride from the foot, not from
+            // half a step it took minutes ago.
+            animal.step = 0.0;
+        }
         transform.rotation = Quat::from_rotation_y(animal.heading);
     }
 }
@@ -1299,20 +1712,6 @@ fn fly(
     animal.activity = Activity::Fly;
 }
 
-/// Noise radius of each weapon in `content::WEAPONS`, in metres. The X-Bow is
-/// quiet, shotguns carry across half the island.
-fn weapon_noise(weapon: usize) -> f32 {
-    match weapon {
-        0 => 280.0, // Shotgun
-        1 => 110.0, // X-Bow
-        2 => 230.0, // Sniper Rifle
-        3 => 190.0, // 9mm Pistol
-        4 => 300.0, // Double-Barrelled Shotgun
-        5 => 230.0, // Rifle
-        _ => 190.0, // Revolver
-    }
-}
-
 /// How far a predator's jaws reach from the middle of its body: `RAP_EAT` is
 /// checked at 256 units (1 m) from a point a head's length ahead of the body,
 /// and a T-Rex bites from 380 (1.5 m). Scaled so a small raptor and the two
@@ -1349,5 +1748,25 @@ impl Rng {
 impl Default for Rng {
     fn default() -> Self {
         Self::new(0x5EED_0001)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crossfade_mixes_the_two_poses() {
+        let from = [[0.0, 0.0, 0.0], [2.0, 2.0, 2.0]];
+        let to = [[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]];
+        assert_eq!(blend_poses(&from, &to, 0.0), from.to_vec());
+        assert_eq!(blend_poses(&from, &to, 1.0), to.to_vec());
+        // Halfway, with the ease, is the exact midpoint of the two poses.
+        let middle = blend_poses(&from, &to, 0.5);
+        assert_eq!(middle[0], [0.5, 1.0, 1.5]);
+        assert_eq!(middle[1], [1.0, 1.0, 1.0]);
+        // And it starts from the outgoing pose, not from the new one.
+        let early = blend_poses(&from, &to, 0.05);
+        assert!(early[0][0] < 0.02, "{early:?}");
     }
 }

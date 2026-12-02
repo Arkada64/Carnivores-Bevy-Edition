@@ -89,10 +89,10 @@ fn block() -> impl Bundle {
             theme::kicker("ABOUT THIS BUILD"),
             (
                 Text::new(
-                    "Open Carnivores is a from-scratch reimplementation of Carnivores (1998) \
+                    "Carnivores: Bevy Edition is a from-scratch reimplementation of Carnivores (1998) \
                      and Carnivores 2 (1999) on the Bevy engine. The two games' islands, species \
-                     and weapons are being merged into a single planet, with deeper animal \
-                     behaviour, real ballistics and multiplayer planned on top."
+                     and weapons are merged into a single planet, and a hunt plays out \
+                     the way they did, with multiplayer planned on top."
                 ),
                 TextFont {
                     font_size: FontSize::Px(15.0),

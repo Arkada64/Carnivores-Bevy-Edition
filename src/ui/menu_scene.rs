@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bevy::prelude::*;
 
 use crate::content;
+use crate::game::sky::{self, SkyMaterial};
 use crate::game::animals::{self, Animal, DinoVisual, Herd, Herds, MenuAnimal};
 use crate::game::atmosphere::Atmosphere;
 use crate::game::dino::{self, Model};
@@ -41,6 +42,10 @@ pub struct MenuSubject {
     /// Distance the camera stands back.
     follow: f32,
     map: Arc<terrain::AreaMap>,
+    /// Whether the camera has taken its place yet. The first frame puts it
+    /// there outright, so the animal is in the picture from the start rather
+    /// than sliding in from wherever a hunt last left the eye.
+    placed: bool,
 }
 
 pub fn setup(
@@ -50,6 +55,7 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
     mut water_materials: ResMut<Assets<WaterMaterial>>,
+    mut sky_materials: ResMut<Assets<SkyMaterial>>,
     mut herds: ResMut<Herds>,
     mut camera: Query<(Entity, &mut Transform), With<Player>>,
 ) {
@@ -74,7 +80,7 @@ pub fn setup(
     // right of that line, so the view keeps a horizon and some depth behind it.
     let (spawn, forward) = terrain::find_spawn(&map);
     let right = Vec3::new(-forward.z, 0.0, forward.x);
-    let atmosphere = Atmosphere::from_sky(&scenery.sky);
+    let atmosphere = Atmosphere::default();
 
     let eye = spawn + Vec3::Y * MENU_EYE_HEIGHT;
     let placement = place_dino(&map, eye, forward, right, &mut seed);
@@ -120,15 +126,15 @@ pub fn setup(
     let look_at = placement
         .as_ref()
         .map_or(eye + forward * 20.0, |dino| dino.aim);
-    world::aim_camera(
-        &mut commands,
-        &mut images,
-        &mut camera,
-        eye,
-        look_at,
-        &scenery.sky,
-        &atmosphere,
-    );
+    world::aim_camera(&mut commands, &mut camera, eye, look_at, &atmosphere);
+    if let Ok((camera_entity, _)) = camera.single() {
+        sky::attach(
+            &mut commands,
+            &mut meshes,
+            &mut sky_materials,
+            camera_entity,
+        );
+    }
 
     let label = map.kind.label();
     let number = map.number;
@@ -153,40 +159,60 @@ pub fn setup(
 }
 
 /// Trails the menu animal with the camera, framing it on the right.
+///
+/// The camera holds the bearing it has and only keeps its distance: turning the
+/// animal never swings the camera around it, and a dino that comes back at the
+/// lens is given ground rather than chased around by half a circle. It looks at
+/// the animal from wherever it currently is, every frame and without easing the
+/// turn, so the shot cannot lose the subject while the camera is still sliding.
 pub fn animate(
     time: Res<Time>,
-    subject: Query<(&Animal, &MenuSubject, &Transform, &DinoVisual), With<MenuAnimal>>,
+    mut subject: Query<(&Animal, &mut MenuSubject, &Transform, &DinoVisual), With<MenuAnimal>>,
     mut camera: Query<&mut Transform, (With<Player>, Without<MenuAnimal>)>,
 ) {
-    let Ok((animal, shot, transform, visual)) = subject.single() else {
+    let Ok((animal, mut shot, transform, visual)) = subject.single_mut() else {
         return;
     };
     let Ok(mut camera) = camera.single_mut() else {
         return;
     };
     let dt = time.delta_secs().min(0.1);
-
     let position = transform.translation;
     let follow = shot.follow;
 
-    // Trail the animal from behind its shoulder rather than straight up its
-    // back, and look a little past it so it sits on the right of the frame
-    // where the menu expects it.
+    // Where the camera is, as seen from the animal. On the first frame — or if
+    // something put the eye on top of the animal — it opens over the dino's
+    // shoulder, the three-quarter shot the backdrop has always used.
+    let mut bearing = (camera.translation - position).xz();
     let orbit = animal.heading + 2.2;
-    let stand = position + Vec3::new(-orbit.sin(), 0.0, -orbit.cos()) * follow;
-    let ground = shot.map.height(stand.x, stand.z).max(position.y - 1.5);
-    let eye = Vec3::new(stand.x, ground + MENU_EYE_HEIGHT, stand.z);
+    let opening = Vec2::new(-orbit.sin(), -orbit.cos());
+    if !shot.placed || bearing.length_squared() < 1e-4 {
+        bearing = opening;
+    }
+    let bearing = bearing.normalize_or(opening);
+
+    let stand = position.xz() + bearing * follow;
+    let ground = shot.map.height(stand.x, stand.y).max(position.y - 1.5);
+    let eye = Vec3::new(stand.x, ground + MENU_EYE_HEIGHT, stand.y);
+
+    // Ease the walk in afterwards, so a wandering animal leads the camera
+    // rather than the camera snapping after it. The first frame is placed.
+    if shot.placed {
+        camera.translation = camera.translation.lerp(eye, (dt * 2.0).min(1.0));
+    } else {
+        camera.translation = eye;
+        shot.placed = true;
+    }
+
+    // Aim at the chest, pulled a little off centre so the animal sits on the
+    // right where the menu expects it, from wherever the camera has got to.
     let chest = position + Vec3::Y * (visual.model.height * 0.55);
-    let view = (chest - eye).normalize_or_zero();
+    let view = (chest - camera.translation).normalize_or_zero();
     let right = view.cross(Vec3::Y).normalize_or_zero();
     let aim = chest - right * (follow * 0.3);
-
-    // Ease in so a turn of the animal swings the camera instead of snapping it.
-    camera.translation = camera.translation.lerp(eye, (dt * 2.0).min(1.0));
-    let wanted = Transform::from_translation(camera.translation)
+    camera.rotation = Transform::from_translation(camera.translation)
         .looking_at(aim, Vec3::Y)
         .rotation;
-    camera.rotation = camera.rotation.slerp(wanted, (dt * 1.6).min(1.0));
 }
 
 /// A random area, retried around the list so a game whose data is not
@@ -229,7 +255,13 @@ fn place_dino(
 ) -> Option<DinoPlacement> {
     // Fliers only have wing-beat clips, so one on the ground would flap its way
     // around on foot; a walker is what the originals put in front of the menu.
-    let mut species = next_index(seed, content::SPECIES.len());
+    // A developer can pin the animal to look at one: the menu rolls its own
+    // otherwise, and a phone dino comes up only once in three openings.
+    let mut species = std::env::var("CARNY_MENU_SPECIES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|index| *index < content::SPECIES.len())
+        .unwrap_or_else(|| next_index(seed, content::SPECIES.len()));
     for _ in 0..12 {
         if !content::is_flier(species) {
             break;
@@ -325,13 +357,27 @@ fn spawn_dino(
     let mut entity = commands.spawn((
         HuntWorld,
         MenuAnimal,
-        MenuSubject { follow, map },
+        MenuSubject {
+            follow,
+            map,
+            placed: false,
+        },
         creature,
         DinoVisual {
-            animation: art.model.find_animation(&["idle", "idl"]).unwrap_or(0),
+            // A phone character has no `idle` to find; it starts on its calmest
+            // clip rather than on clip 0, which is its walk.
+            animation: art
+                .model
+                .find_animation(&["idle", "idl"])
+                .unwrap_or_else(|| art.model.calm_clip()),
             phase: 0.0,
+            previous: 0,
+            previous_phase: 0.0,
+            blend: 1.0,
             model: art.model.clone(),
             parts: built.parts,
+            die: art.model.find_animation(&["die"]),
+            sleep: art.model.find_animation(&["slp", "sleep"]),
         },
         Mesh3d(built.mesh.clone()),
         MeshMaterial3d(built.material.clone()),

@@ -1,15 +1,19 @@
 [package]
-name = "open-carnivores"
+name = "carnivores-bevy"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97.1"
+license = "MIT"
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["wav", "system_font_discovery"] }
+bevy = { version = "0.20.1", features = ["wav", "vorbis", "mp3", "system_font_discovery"] }
 # Used by the asset tools (src/bin/isextract.rs, src/bin/import_assets.rs).
 flate2 = "1"
 md-5 = "0.10"
 image = { version = "0.25", default-features = false, features = ["tga", "png"] }
+# Used by src/bin/bake_weather.rs to decode the supplied weather recordings.
+rodio = { version = "0.22", default-features = false, features = ["mp3", "wav"] }
+hound = "3.5"
 
 # A little optimization in debug builds keeps the game playable while iterating.
 [profile.dev]

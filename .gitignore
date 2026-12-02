@@ -7,6 +7,9 @@
 # The trophy room's book, C2's `trophy0%d.sav`
 /saves/
 
+# Packaged builds (see package.bat)
+/dist/
+
 # Stray backups, logs and captures
 *.bak
 *.log
@@ -36,8 +39,25 @@
 
 # The port reads the games' data files; it never runs their binaries.
 *.exe
+# The mobile games' packages, read for their assets like the PC data above.
+*.apk
 *.EXE
 *.dll
 *.DLL
 *.iso
 *.ISO
+
+# Upscaled replacements for the games' sheets (README, "Upscaled art"): 380 MB
+# generated from retail art with Real-ESRGAN. Shipped inside a release, not kept
+# in git.
+/assets/upscaled/
+
+# Weather recordings dropped in for `cargo run --bin bake_weather`; the beds
+# they bake land in the ignored `assets/audio/`.
+/Sounds/
+
+# Downloaded mods and other reference material, never committed
+/mods/
+
+# Data packs fetched from the data packs screen
+/packs/

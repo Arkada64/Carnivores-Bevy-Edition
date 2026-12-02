@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-echo Building Open Carnivores...
+echo Building Carnivores: Bevy Edition...
 cargo build
 if errorlevel 1 (
     echo.
@@ -12,5 +12,5 @@ if errorlevel 1 (
 )
 
 rem Keep the console open if the game crashes on startup.
-target\debug\open-carnivores.exe
+target\debug\carnivores-bevy.exe
 if errorlevel 1 pause

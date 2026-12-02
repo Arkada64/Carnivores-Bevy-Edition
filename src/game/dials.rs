@@ -32,6 +32,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::game::binocular::Binoculars;
+use crate::game::climate::Climate;
 use crate::game::dino::{self, Model};
 use crate::game::player::Player;
 use crate::game::terrain::MapKind;
@@ -234,8 +235,8 @@ pub fn drift(mut session: ResMut<HuntSession>, mut dials: ResMut<Dials>) {
 
 pub fn update(
     session: Res<HuntSession>,
-    selection: Res<HuntSelection>,
     dials: Res<Dials>,
+    climate: Res<Climate>,
     binoculars: Res<Binoculars>,
     camera: Query<(&Transform, &Projection), With<Player>>,
     mut compass: Query<
@@ -264,7 +265,7 @@ pub fn update(
     // `if (BINMODE || OPTICMODE) goto SKIPWIND`.
     let visible = if dials.shown
         && !binoculars.active
-        && !weapon::scoped(selection.weapon, session.weapon_state)
+        && !weapon::scoped(session.weapon, session.weapon_state)
     {
         Visibility::Inherited
     } else {
@@ -283,12 +284,17 @@ pub fn update(
     let seconds = session.wind_speed.clamp(WIND_MIN, WIND_MAX) * 0.05;
     for (dial, mut transform, mut visibility) in &mut wind {
         // `RenderNearModel(WindModel, ..., CameraAlpha - Wind.alpha, 0)`.
+        // `Wind.alpha` is the one wind the originals have: the vector the rain,
+        // the clouds and the animals' noses all read. Here the climate keeps
+        // that vector (the dials' opening heading plus the veer and the gusts),
+        // so the vane turns with the weather the hunter actually feels instead
+        // of holding the heading it was given at the start of the hunt.
         let scale = DIAL_HEIGHT * frame_height / dial.width;
         place(
             &mut transform,
             WIND_SCREEN,
             WIND_DROP,
-            -yaw - session.wind_angle,
+            -yaw - climate.wind_heading(),
             half_width,
             scale,
         );

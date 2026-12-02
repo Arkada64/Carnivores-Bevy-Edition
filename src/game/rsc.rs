@@ -15,6 +15,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::game::terrain::{self, AreaMap, CELL_SIZE, MapKind};
+use crate::game::upscaled;
 
 const MODEL_HEADER: usize = 64;
 const FACE_SIZE: usize = 64;
@@ -49,6 +50,10 @@ pub struct PropModel {
 pub struct Scenery {
     pub models: Vec<PropModel>,
     /// Original day cloud sheet, 256×256 RGB8.
+    /// The area's original cloud sheet, still parsed out of the RSC. The port
+    /// draws its own sky, so nothing reads it; it is kept so the loader keeps
+    /// walking the same entries.
+    #[allow(dead_code)]
     pub sky: Vec<u8>,
     /// The area's ambient beds and scattered sounds, when the file has them.
     pub ambience: Option<Ambience>,
@@ -112,27 +117,40 @@ pub fn pcm_wav(pcm: &[u8]) -> Vec<u8> {
 
 pub fn load(kind: MapKind, number: u8) -> Result<Scenery, String> {
     let (_, rsc_path) = terrain::find_area_files(kind, number)?;
-    read(kind, rsc_path, &format!("{} area {number}", kind.label()))
+    read(
+        kind,
+        rsc_path,
+        &format!("{} area {number}", kind.label()),
+        &format!("area{number}"),
+    )
 }
 
 /// The scenery of an area the originals named rather than numbered, such as the
 /// trophy room's lodge.
 pub fn load_named(kind: MapKind, name: &str) -> Result<Scenery, String> {
     let (_, rsc_path) = terrain::find_named_files(kind, name)?;
-    read(kind, rsc_path, &format!("{} {name}", kind.label()))
+    read(
+        kind,
+        rsc_path,
+        &format!("{} {name}", kind.label()),
+        &name.to_ascii_lowercase(),
+    )
 }
 
+/// `area` is the folder an upscaled sheet for this area would sit in, named the
+/// way the data folders are (`area1`, `trophy`).
 fn read(
     kind: MapKind,
     rsc_path: Option<std::path::PathBuf>,
     which: &str,
+    area: &str,
 ) -> Result<Scenery, String> {
     let path = rsc_path.ok_or_else(|| format!("no RSC for {which}"))?;
     let data = fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    parse(kind, &data).map_err(|error| format!("{}: {error}", path.display()))
+    parse(kind, &data, area).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn parse(kind: MapKind, data: &[u8]) -> Result<Scenery, String> {
+fn parse(kind: MapKind, data: &[u8], area: &str) -> Result<Scenery, String> {
     let header = kind.rsc_header();
     if data.len() < header {
         return Err("truncated RSC header".to_string());
@@ -210,12 +228,21 @@ fn parse(kind: MapKind, data: &[u8]) -> Result<Scenery, String> {
             }
         }
 
+        // An upscaled sheet, when the experiment folder holds one, replaces the
+        // original at its own resolution: UVs are fractions of the sheet, so a
+        // larger picture needs no change anywhere else.
+        let (texture, texture_width, texture_height) =
+            match upscaled::model(kind, area, index) {
+                Some((pixels, width, height)) => (pixels, width, height),
+                None => (texture, width, height),
+            };
+
         models.push(PropModel {
             vertices,
             faces,
             texture,
-            texture_width: width,
-            texture_height: height,
+            texture_width,
+            texture_height,
             flags,
         });
 
@@ -473,10 +500,21 @@ pub fn build_props(map: &AreaMap, scenery: &Scenery, center: Vec3, radius: f32) 
                 continue;
             }
             let model = &scenery.models[object as usize];
+            // A prop stands on its own origin at the height of the cell's
+            // centre, so on a slope it leaves a gap under its downhill side
+            // and cuts into the uphill one. Sink every ground-fitted prop a
+            // few centimetres, and a little more where the ground is steep:
+            // the gap is buried and nothing else moves enough to see. Things
+            // the map places at a height of their own (a bridge deck, a pier)
+            // keep their y.
             let y = if model.flags & (1 << 2) != 0 {
                 map.object_heights[cell] as f32 * map.kind.height_scale()
             } else {
-                map.height(x, z)
+                let slope = (map.height(x + CELL_SIZE, z) - map.height(x - CELL_SIZE, z))
+                    .abs()
+                    .max((map.height(x, z + CELL_SIZE) - map.height(x, z - CELL_SIZE)).abs())
+                    * 0.5;
+                map.height(x, z) - (0.06 + (slope * 0.5).min(0.12))
             };
             let yaw = match map.kind {
                 MapKind::Carnivores => {

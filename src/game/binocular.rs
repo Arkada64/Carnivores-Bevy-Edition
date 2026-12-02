@@ -33,6 +33,7 @@ use bevy::render::render_resource::Face;
 
 use crate::content;
 use crate::game::animals::{self, Animal};
+use crate::game::controller::Controller;
 use crate::game::dials;
 use crate::game::player::Player;
 use crate::game::terrain::MapKind;
@@ -62,8 +63,10 @@ const SCAN_RANGE: f32 = 220.0;
 const SCAN_NEAR: f32 = 2.0;
 /// `r = (|x| + |y|) / d > 0.15` rejects anything off the axis.
 const SCAN_CONE: f32 = 0.15;
-/// `cptr->pos.y + 220` world units: the body the scan aims at.
-const SCAN_HEIGHT: f32 = 0.86;
+/// `cptr->pos.y + 220` world units: the body the scan aims at, 1.72 m above
+/// the animal's feet. The old 0.86 was the crouched eye height, not the
+/// animal's `+220` point, and put the scan under the body.
+const SCAN_HEIGHT: f32 = 220.0 / 128.0;
 
 #[derive(Component)]
 pub struct BinocularView {
@@ -176,13 +179,15 @@ pub fn spawn(
     }
 }
 
-/// `ToggleBinocular`: only with the weapon down, on dry land and alive.
+/// `ToggleBinocular`: only with the weapon down, on dry land and alive. The
+/// pad's Y button is the same toggle.
 pub fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
+    controller: Res<Controller>,
     session: Res<HuntSession>,
     mut binoculars: ResMut<Binoculars>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyB) {
+    if !keys.just_pressed(KeyCode::KeyB) && !controller.binoculars {
         return;
     }
     if session.weapon_state != weapon::HOLSTERED || session.health <= 0.0 {
@@ -232,6 +237,7 @@ pub fn scan(
     mut binoculars: ResMut<Binoculars>,
     camera: Query<&Transform, With<Player>>,
     animals: Query<(&Animal, &Transform)>,
+    terrain: Option<Res<crate::game::terrain::ActiveTerrain>>,
 ) {
     binoculars.scan = None;
     if !binoculars.active {
@@ -241,7 +247,13 @@ pub fn scan(
         return;
     };
     let eye = camera.translation;
-    let height = |x: f32, z: f32| world::terrain_height(x, z);
+    // `TraceLook` has to test the island under the hunter, not the fallback
+    // island used before an area loads. With the wrong heightfield, a flat
+    // foreground could read as a hill and hide every animal from the scan.
+    let height = move |x: f32, z: f32| match terrain.as_ref() {
+        Some(terrain) => terrain.height(x, z),
+        None => world::terrain_height(x, z),
+    };
 
     let mut best: Option<(f32, Scan)> = None;
     for (animal, transform) in &animals {

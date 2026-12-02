@@ -77,7 +77,7 @@ impl TrophyRoom {
                 return;
             }
         }
-        let mut text = String::from("open-carnivores trophy room 1\n");
+        let mut text = String::from("carnivores-bevy trophy room 1\n");
         for trophy in &self.records {
             text.push_str(&format!(
                 "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}-{}-{}|{}:{}\n",
@@ -114,7 +114,17 @@ impl TrophyRoom {
             return Self::default();
         };
         let mut room = Self::default();
-        for line in text.lines().skip(1) {
+        // The header carries the format: a room written before the Ice Age
+        // pistol was dropped remembers a weapon table two entries longer.
+        let mut version = 1u32;
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("carnivores-bevy trophy room ") {
+                version = rest.trim().parse().unwrap_or(1);
+                continue;
+            }
+            if line.is_empty() {
+                continue;
+            }
             let mut fields = line.split('|');
             let mut next = || fields.next().unwrap_or_default();
             let parse = |value: &str| value.trim().parse::<f32>().unwrap_or(0.0);
@@ -140,6 +150,15 @@ impl TrophyRoom {
             for (index, digit) in equipped.chars().take(3).enumerate() {
                 switches[index] = digit == '1';
             }
+            let weapon = if version < 2 {
+                match weapon {
+                    6 => 3,
+                    7 => 6,
+                    other => other,
+                }
+            } else {
+                weapon
+            };
             room.records.push(Trophy {
                 species,
                 scale,

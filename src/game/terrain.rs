@@ -62,6 +62,16 @@ impl MapKind {
         }
     }
 
+    /// The short folder name the packaged layout and the `CARNY_UPSCALED` tree
+    /// use for this game.
+    pub(crate) fn folder(self) -> &'static str {
+        match self {
+            MapKind::Carnivores => "c1",
+            MapKind::Carnivores2 => "c2",
+            MapKind::IceAge => "ia",
+        }
+    }
+
     pub(crate) fn rsc_header(self) -> usize {
         match self {
             MapKind::Carnivores => 32,
@@ -70,15 +80,27 @@ impl MapKind {
     }
 
     pub(crate) fn data_root(self) -> String {
-        let (variable, default) = match self {
-            MapKind::Carnivores => ("CARNIVORES_C1_DATA", "Carnivores1/HUNTDAT"),
-            MapKind::Carnivores2 => ("CARNIVORES_C2_DATA", "extracted/carnivores2/HUNTDAT"),
+        let (variable, folder, default) = match self {
+            MapKind::Carnivores => ("CARNIVORES_C1_DATA", "c1", "Carnivores1/HUNTDAT"),
+            MapKind::Carnivores2 => ("CARNIVORES_C2_DATA", "c2", "extracted/carnivores2/HUNTDAT"),
             MapKind::IceAge => (
                 "CARNIVORES_IA_DATA",
+                "ia",
                 "Carnivores_Ice_Age_V2/Carnivores Ice Age/HUNTDAT",
             ),
         };
-        std::env::var(variable).unwrap_or_else(|_| default.to_string())
+        if let Ok(value) = std::env::var(variable) {
+            return value;
+        }
+        // A packaged build carries its data beside the game, the way a
+        // Carnivores mod ships its own folder: `data/<game>/HUNTDAT`. That is
+        // `package.bat`'s layout, and it wins over the retail folders so a
+        // standalone download runs on a machine that has no install at all.
+        let packaged = std::path::Path::new("data").join(folder).join("HUNTDAT");
+        if packaged.is_dir() {
+            return packaged.to_string_lossy().into_owned();
+        }
+        default.to_string()
     }
 }
 
@@ -125,18 +147,14 @@ impl AreaMap {
     }
 
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        let fx = ((x + self.half()) / CELL_SIZE).clamp(0.0, (self.cells - 1) as f32);
-        let fz = ((z + self.half()) / CELL_SIZE).clamp(0.0, (self.cells - 1) as f32);
-        let i0 = fx.floor() as usize;
-        let j0 = fz.floor() as usize;
-        let i1 = (i0 + 1).min(self.cells - 1);
-        let j1 = (j0 + 1).min(self.cells - 1);
-        let tx = fx - i0 as f32;
-        let tz = fz - j0 as f32;
-
-        let top = self.height_at(i0, j0) * (1.0 - tx) + self.height_at(i1, j0) * tx;
-        let bottom = self.height_at(i0, j1) * (1.0 - tx) + self.height_at(i1, j1) * tx;
-        top * (1.0 - tz) + bottom * tz
+        surface_height(
+            &self.heights,
+            self.cells,
+            self.kind.height_scale(),
+            self.half(),
+            x,
+            z,
+        )
     }
 
     /// Baked light as a neutral multiplier for the terrain material.
@@ -221,22 +239,52 @@ impl ActiveTerrain {
     }
 
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        let half = self.cells as f32 * CELL_SIZE * 0.5;
-        let fx = ((x + half) / CELL_SIZE).clamp(0.0, (self.cells - 1) as f32);
-        let fz = ((z + half) / CELL_SIZE).clamp(0.0, (self.cells - 1) as f32);
-        let i0 = fx.floor() as usize;
-        let j0 = fz.floor() as usize;
-        let i1 = (i0 + 1).min(self.cells - 1);
-        let j1 = (j0 + 1).min(self.cells - 1);
-        let tx = fx - i0 as f32;
-        let tz = fz - j0 as f32;
+        surface_height(
+            &self.heights,
+            self.cells,
+            self.height_scale,
+            self.cells as f32 * CELL_SIZE * 0.5,
+            x,
+            z,
+        )
+    }
+}
 
-        let at = |i: usize, j: usize| {
-            self.heights[j * self.cells + i] as f32 * self.height_scale
-        };
-        let top = at(i0, j0) * (1.0 - tx) + at(i1, j0) * tx;
-        let bottom = at(i0, j1) * (1.0 - tx) + at(i1, j1) * tx;
-        top * (1.0 - tz) + bottom * tz
+/// Height of the drawn surface at a world point, on the same triangles the
+/// terrain mesh is built from.
+///
+/// A cell is not a bilinear patch in the mesh: [`build_terrain_chunks`] splits
+/// it along the `b`–`c` diagonal, where `b` is (i, j + 1) and `c` is
+/// (i + 1, j). Sampling the four corners as an average instead reports a
+/// different height wherever `h00 + h11 != h01 + h10`, by up to half the fold
+/// across the cell. Scenery sits at cell centres, right on the diagonal where
+/// the two disagree most, which is why trees and bushes floated or sank into
+/// the hillside. Everything that has to stand on the ground asks this.
+fn surface_height(
+    heights: &[u8],
+    cells: usize,
+    scale: f32,
+    half: f32,
+    x: f32,
+    z: f32,
+) -> f32 {
+    let fx = ((x + half) / CELL_SIZE).clamp(0.0, (cells - 1) as f32);
+    let fz = ((z + half) / CELL_SIZE).clamp(0.0, (cells - 1) as f32);
+    let i0 = fx.floor() as usize;
+    let j0 = fz.floor() as usize;
+    let i1 = (i0 + 1).min(cells - 1);
+    let j1 = (j0 + 1).min(cells - 1);
+    let tx = fx - i0 as f32;
+    let tz = fz - j0 as f32;
+
+    let at = |i: usize, j: usize| heights[j * cells + i] as f32 * scale;
+    let (h00, h10, h01, h11) = (at(i0, j0), at(i1, j0), at(i0, j1), at(i1, j1));
+    if tx + tz <= 1.0 {
+        // The triangle through (i, j), (i, j + 1) and (i + 1, j).
+        h00 + (h10 - h00) * tx + (h01 - h00) * tz
+    } else {
+        // The other one, through (i + 1, j), (i, j + 1) and (i + 1, j + 1).
+        h11 + (h01 - h11) * (1.0 - tx) + (h10 - h11) * (1.0 - tz)
     }
 }
 

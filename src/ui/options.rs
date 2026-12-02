@@ -14,8 +14,10 @@ pub struct OptionsOverlay;
 #[derive(Component, Clone, Copy)]
 pub enum SettingLabel {
     Volume,
+    Music,
     Sensitivity,
     Fov,
+    Textures,
 }
 
 pub fn sync_overlay(
@@ -86,8 +88,10 @@ fn panel(assets: &AssetServer) -> impl Bundle {
             ),
             theme::divider(),
             volume_row(assets),
+            music_row(assets),
             sensitivity_row(assets),
             fov_row(assets),
+            textures_row(assets),
             theme::divider(),
             (
                 Node {
@@ -99,7 +103,9 @@ fn panel(assets: &AssetServer) -> impl Bundle {
                 },
                 children![
                     (
-                        Text::new("Changes apply immediately and last for this session."),
+                        Text::new(
+                            "Changes apply immediately and last for this session; textures load with the next hunt.",
+                        ),
                         TextFont {
                             font_size: FontSize::Px(11.0),
                             ..default()
@@ -214,6 +220,33 @@ fn volume_row(assets: &AssetServer) -> impl Bundle {
     )
 }
 
+fn music_row(assets: &AssetServer) -> impl Bundle {
+    (
+        row(),
+        children![
+            label("MUSIC VOLUME"),
+            (
+                controls(),
+                children![
+                    (
+                        arrow(assets, false),
+                        observe(|_: On<Activate>, mut settings: ResMut<Settings>| {
+                            settings.adjust_music(-0.1);
+                        }),
+                    ),
+                    value("80%", SettingLabel::Music),
+                    (
+                        arrow(assets, true),
+                        observe(|_: On<Activate>, mut settings: ResMut<Settings>| {
+                            settings.adjust_music(0.1);
+                        }),
+                    ),
+                ],
+            ),
+        ],
+    )
+}
+
 fn sensitivity_row(assets: &AssetServer) -> impl Bundle {
     (
         row(),
@@ -272,8 +305,46 @@ pub fn refresh(settings: Res<Settings>, mut labels: Query<(&SettingLabel, &mut T
     for (which, mut text) in &mut labels {
         text.0 = match which {
             SettingLabel::Volume => format!("{:.0}%", settings.master_volume * 100.0),
+            SettingLabel::Music => format!("{:.0}%", settings.music_volume * 100.0),
             SettingLabel::Sensitivity => format!("{:.2}x", settings.sensitivity),
             SettingLabel::Fov => format!("{:.0} deg", settings.fov),
+            SettingLabel::Textures => {
+                if settings.upscaled {
+                    "UPSCALED".to_string()
+                } else {
+                    "ORIGINAL".to_string()
+                }
+            }
         };
     }
+}
+
+/// The upscaled texture sheets on or off: the left arrow is the games' own
+/// art, the right the port's replacements. They are read as an area or a hunt
+/// loads, so the choice lands on the next hunt.
+fn textures_row(assets: &AssetServer) -> impl Bundle {
+    (
+        row(),
+        children![
+            label("TEXTURES"),
+            (
+                controls(),
+                children![
+                    (
+                        arrow(assets, false),
+                        observe(|_: On<Activate>, mut settings: ResMut<Settings>| {
+                            settings.upscaled = false;
+                        }),
+                    ),
+                    value("ORIGINAL", SettingLabel::Textures),
+                    (
+                        arrow(assets, true),
+                        observe(|_: On<Activate>, mut settings: ResMut<Settings>| {
+                            settings.upscaled = true;
+                        }),
+                    ),
+                ],
+            ),
+        ],
+    )
 }

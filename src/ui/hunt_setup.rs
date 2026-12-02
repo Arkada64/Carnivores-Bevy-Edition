@@ -3,11 +3,12 @@
 //! `MENU2.TGA` is the originals' hunt screen: three plates along the top — VIEW,
 //! ACCOUNT and INFO — the Dawn / Day / Night switch, the Tranquilizer and
 //! Observer Mode switches, four columns (Locations, Dinosaurs, Weapons,
-//! Equipment) and the Back and Hunt plates at the foot. The port keeps that
-//! arrangement, because it is what the screen is for: a place that labels every
-//! choice and every cost. It is laid out for 16:9 on the port's own painted
-//! planning table instead of the 4:3 console, and the columns scroll, so all
-//! sixteen islands and the whole roster fit without the console's four rows.
+//! Equipment) and the Back and Hunt plates at the foot. The port keeps what the
+//! screen does — it labels every choice and every cost — and rebuilds it for a
+//! widescreen: the same olive console, bays, switch strip and four lists, drawn
+//! with generated plate art, given room to breathe, and with every list
+//! scrolling under its own slot so sixteen islands and the whole roster fit at
+//! 720p without the console's four-row windows.
 //!
 //! The words are the originals' own: the item descriptions come from the
 //! `MENU/TXT` sheets (`TRANQ.NFO`, `CAMOFLAG.NFO`, `SCENT.NFO`, `DOUBLE.NFO`,
@@ -17,27 +18,46 @@
 use std::collections::HashMap;
 
 use bevy::input::mouse::MouseWheel;
+use bevy::picking::Pickable;
+use bevy::picking::events::PointerClick;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LetterSpacing;
 use bevy::ui::{IgnoreScroll, ScrollPosition, UiGlobalTransform};
 use bevy::ui_widgets::{Activate, Button, observe};
 
 use crate::content;
+use crate::game::progress::{Licence, Profile};
 use crate::states::{HuntSelection, Screen};
 use crate::ui::theme;
 
-/// The port's painted planning table: a leather map under brass corner mounts.
-const TABLE: &str = "ui/menu/hunt.png";
+/// The generated olive plate the whole console is cut from.
+const CONSOLE: &str = "ui/hunt/console.png";
 /// Height of one row of a column, in pixels.
-const ROW: f32 = 23.0;
+const ROW: f32 = 24.0;
+/// The padding above a column's first row, so the scroll can be counted in rows.
+const LIST_TOP: f32 = 3.0;
+/// The padding below the last row: room for the column's foot strip, which is
+/// drawn over the list. A row brought into view has to clear it.
+const LIST_BOTTOM: f32 = 24.0;
 /// How far one wheel notch scrolls a column.
-const NOTCH: f32 = 52.0;
+const NOTCH: f32 = 72.0;
+
+/// The console's colours, from the 1999 screen: a painted olive plate, wells
+/// sunk into it, frames raised around them, and pale khaki type.
+const PLATE: Color = Color::srgb(0.44, 0.44, 0.28);
+const WELL: Color = Color::srgb(0.30, 0.31, 0.19);
+const FRAME: Color = Color::srgb(0.55, 0.55, 0.36);
+const DARK: Color = Color::srgb(0.20, 0.21, 0.13);
+const INK: Color = Color::srgb(0.89, 0.88, 0.70);
+const DIM: Color = Color::srgb(0.69, 0.69, 0.51);
 /// The painted portraits are 357 × 208.
 const PORTRAIT: f32 = 357.0 / 208.0;
 
 /// The four columns the console paints, in its own order.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Column {
+    #[default]
     Location,
     Dinosaur,
     Weapon,
@@ -69,10 +89,8 @@ impl Column {
                 .enumerate()
                 .map(|(index, species)| (species.name, None, index))
                 .collect(),
-            Column::Weapon => content::WEAPONS
-                .iter()
-                .enumerate()
-                .map(|(index, weapon)| (weapon.name, None, index))
+            Column::Weapon => (0..crate::game::armoury::len())
+                .map(|index| (crate::game::armoury::weapon(index).name, None, index))
                 .collect(),
             Column::Equipment => content::EQUIPMENT
                 .iter()
@@ -80,6 +98,19 @@ impl Column {
                 .map(|(index, equipment)| (equipment.name, Some(equipment.note), index))
                 .collect(),
         }
+    }
+}
+
+/// The licence a column's row stands for. Equipment is never licensed: the
+/// console only ever charged points for it, not credits. Neither is a
+/// dinosaur: the quarry list is free, and the only gate left on it is the
+/// island itself — an Ice Age animal is only hunted on Ice Age ground.
+fn licence(kind: Column, index: usize) -> Option<Licence> {
+    match kind {
+        Column::Location => Some(Licence::Area(index)),
+        Column::Dinosaur => None,
+        Column::Weapon => Some(Licence::Weapon(index)),
+        Column::Equipment => None,
     }
 }
 
@@ -99,177 +130,237 @@ impl Default for Focus {
     }
 }
 
-pub fn spawn(mut commands: Commands, assets: Res<AssetServer>, mut focus: ResMut<Focus>) {
+pub fn spawn(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    profile: Res<Profile>,
+    mut selection: ResMut<HuntSelection>,
+    mut focus: ResMut<Focus>,
+) {
     *focus = Focus::default();
+    // A hunt only opens on what the account holds, whatever a previous visit
+    // left selected.
+    if !profile.holds(Licence::Area(selection.area)) {
+        selection.area = 0;
+    }
+    for index in 0..crate::game::armoury::len() {
+        if !profile.holds(Licence::Weapon(index)) {
+            selection.weapons[index] = false;
+        }
+    }
+    // Only an Ice Age animal is held to its own islands. The island's grade
+    // does not decide what the hunter may pick: the quarry chosen is the
+    // quarry hunted.
+    let area = selection.area();
+    if !area.allows_quarry(selection.target) {
+        selection.target = (0..content::HUNTABLE)
+            .find(|&species| area.allows_quarry(species))
+            .unwrap_or(0);
+    }
+    if selection.carried().is_empty() {
+        selection.weapons[content::STARTER_WEAPON] = true;
+        selection.weapon = content::STARTER_WEAPON;
+    }
 
     commands.spawn((
         theme::MenuRoot,
         Node {
             width: percent(100),
             height: percent(100),
+            padding: UiRect::all(px(12)),
+            flex_direction: FlexDirection::Column,
             ..default()
         },
-        ImageNode::new(assets.load(TABLE)),
-        BackgroundColor(theme::BG),
-        children![
-            // Darkens the table's painted centre just enough for text to sit on.
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.030, 0.028, 0.022, 0.45)),
-            ),
-            (
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(px(26), px(16)),
-                    row_gap: px(8),
-                    ..default()
-                },
-                children![
-                    header(),
-                    panels(&assets),
-                    switches(),
-                    columns(),
-                    footer(&assets)
-                ],
-            ),
-        ],
+        BackgroundColor(Color::srgb(0.10, 0.11, 0.07)),
+        Pickable::IGNORE,
+        children![console(&assets)],
     ));
 }
 
-/// Kicker, title and the hunt as it stands, over a rule.
-fn header() -> impl Bundle {
+/// The console itself: one olive plate in a heavy frame, with the screen's
+/// four bays cut into it.
+fn console(assets: &AssetServer) -> impl Bundle {
     (
         Node {
             width: percent(100),
+            flex_grow: 1.0,
+            flex_basis: px(0),
             flex_direction: FlexDirection::Column,
-            row_gap: px(1),
+            border: UiRect::all(px(4)),
+            border_radius: BorderRadius::all(px(10)),
+            padding: UiRect::all(px(10)),
+            row_gap: px(7),
+            min_height: px(0),
+            overflow: Overflow::clip(),
             ..default()
         },
+        ImageNode::new(assets.load(CONSOLE)),
+        BackgroundColor(PLATE),
+        BorderColor::all(FRAME),
         children![
+            bolt(px(2), Val::Auto, px(2), Val::Auto),
+            bolt(Val::Auto, px(2), px(2), Val::Auto),
+            bolt(px(2), Val::Auto, Val::Auto, px(2)),
+            bolt(Val::Auto, px(2), Val::Auto, px(2)),
+            // The screen's own layout sits in a definite box, so its rows can
+            // divide the height the console has left.
             (
                 Node {
-                    width: percent(100),
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
+                    position_type: PositionType::Absolute,
+                    left: px(10),
+                    right: px(10),
+                    top: px(8),
+                    bottom: px(8),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(7),
                     ..default()
                 },
-                children![
-                    theme::kicker("DINOHUNT CORP.  |  HUNT CONFIGURATION"),
-                    (
-                        Field::Banner,
-                        Text::new(""),
-                        TextFont {
-                            font_size: FontSize::Px(10.5),
-                            ..default()
-                        },
-                        TextColor(theme::MUTED),
-                    ),
-                ],
+                children![rail(), panels(assets), switches(), columns(assets), footer()],
             ),
-            (
-                Node {
-                    width: percent(100),
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::FlexEnd,
-                    ..default()
-                },
-                children![
-                    (
-                        Text::new("HUNT SETUP"),
-                        TextFont {
-                            font_size: FontSize::Px(27.0),
-                            ..default()
-                        },
-                        TextColor(theme::ACCENT),
-                    ),
-                    (
-                        Text::new("FMM UV-32  |  BUILD 0.1"),
-                        TextFont {
-                            font_size: FontSize::Px(10.0),
-                            ..default()
-                        },
-                        TextColor(theme::MUTED),
-                    ),
-                ],
-            ),
-            theme::divider(),
         ],
     )
 }
 
-/// The console's three plates: the picture of what is highlighted, the hunt's
-/// account, and the description of the highlighted item.
+/// A round bolt at a corner of the frame.
+fn bolt(left: Val, right: Val, top: Val, bottom: Val) -> impl Bundle {
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            left,
+            right,
+            top,
+            bottom,
+            width: px(30),
+            height: px(30),
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(percent(50)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(FRAME),
+        BorderColor::all(DARK),
+        Pickable::IGNORE,
+        children![(
+            Node {
+                width: px(10),
+                height: px(10),
+                border_radius: BorderRadius::all(percent(50)),
+                ..default()
+            },
+            BackgroundColor(DARK),
+        )],
+    )
+}
+
+/// The thin line along the top of the console: whose hunt this is, and the
+/// choices as they stand.
+fn rail() -> impl Bundle {
+    (
+        Node {
+            width: percent(100),
+            height: px(20),
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            padding: UiRect::horizontal(px(42)),
+            ..default()
+        },
+        children![
+            (
+                Text::new("DINOHUNT CORP.   ·   HUNT CONFIGURATION"),
+                TextFont {
+                    font_size: FontSize::Px(9.5),
+                    ..default()
+                },
+                TextColor(DIM),
+                LetterSpacing::Px(1.4),
+            ),
+            (
+                Field::Banner,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(9.5),
+                    ..default()
+                },
+                TextColor(DIM),
+                LetterSpacing::Px(0.6),
+            ),
+        ],
+    )
+}
+
+/// The console's three bays: the picture of what is highlighted, the hunt's
+/// account, and then the dossier.
 fn panels(assets: &AssetServer) -> impl Bundle {
     (
         Node {
             width: percent(100),
-            flex_grow: 1.15,
+            flex_grow: 1.0,
             flex_basis: px(0),
             flex_direction: FlexDirection::Row,
-            column_gap: px(12),
-            min_height: px(170),
+            column_gap: px(8),
+            min_height: px(0),
             ..default()
         },
         children![
-            panel("VIEW", 0.92, view_body(assets)),
-            panel("ACCOUNT", 0.72, account_body()),
-            panel("INFO", 1.5, info_body()),
+            bay("VIEW", 0.94, view_body(assets)),
+            bay("ACCOUNT", 0.82, account_body()),
+            bay("INFO", 1.34, info_body()),
         ],
     )
 }
 
-/// A plate over a panel, as the console stacks them.
-fn panel(label: &'static str, grow: f32, body: impl Bundle) -> impl Bundle {
+/// A bay of the console: a well with a raised, lettered bar across it.
+fn bay(label: &'static str, grow: f32, body: impl Bundle) -> impl Bundle {
     (
         Node {
             flex_grow: grow,
             flex_basis: px(0),
             flex_direction: FlexDirection::Column,
-            border: UiRect::all(px(1)),
+            border: UiRect::all(px(3)),
+            border_radius: BorderRadius::all(px(3)),
+            min_height: px(0),
             overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(theme::PANEL),
-        BorderColor::all(theme::LINE),
-        children![plate(label), body],
+        BackgroundColor(WELL),
+        BorderColor::all(FRAME),
+        children![bar(label), body],
     )
 }
 
-fn plate(label: &'static str) -> impl Bundle {
+/// The lettered bar of a bay.
+fn bar(label: &'static str) -> impl Bundle {
     (
         Node {
             width: percent(100),
-            padding: UiRect::axes(px(10), px(4)),
+            height: px(34),
+            justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
+            border: UiRect::bottom(px(2)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.3)),
+        BackgroundColor(PLATE),
+        BorderColor::all(DARK),
         children![(
             Text::new(label),
             TextFont {
-                font_size: FontSize::Px(10.0),
+                font: FontSource::serif(),
+                font_size: FontSize::Px(19.0),
                 ..default()
             },
-            TextColor(theme::ACCENT),
+            TextColor(INK),
+            LetterSpacing::Px(1.6),
         )],
     )
 }
 
-/// The framed photo: the frame takes the shape of whatever it is showing, so
-/// there is no letterboxing inside it.
+/// The framed picture: the sunken well of the VIEW bay.
 fn view_body(assets: &AssetServer) -> impl Bundle {
     (
         Node {
             flex_grow: 1.0,
-            padding: UiRect::all(px(8)),
+            padding: UiRect::all(px(10)),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             overflow: Overflow::clip(),
@@ -279,17 +370,17 @@ fn view_body(assets: &AssetServer) -> impl Bundle {
             PhotoFrame,
             Node {
                 height: percent(100),
-                max_height: px(230),
+                max_height: px(300),
+                max_width: percent(100),
                 aspect_ratio: Some(PORTRAIT),
+                border: UiRect::all(px(2)),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                padding: UiRect::all(px(6)),
-                border: UiRect::all(px(1)),
                 overflow: Overflow::clip(),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.075, 0.068, 0.052)),
-            BorderColor::all(theme::LINE),
+            BackgroundColor(Color::srgb(0.20, 0.21, 0.13)),
+            BorderColor::all(DARK),
             children![(
                 Photo,
                 ImageNode::new(assets.load("ui/levels/0.png")),
@@ -303,78 +394,83 @@ fn view_body(assets: &AssetServer) -> impl Bundle {
     )
 }
 
-/// What the hunt pays and what it costs, line by line — the console's account.
+/// What the hunt pays and what it costs — the console's two counters.
 fn account_body() -> impl Bundle {
     (
         Node {
             flex_grow: 1.0,
             flex_direction: FlexDirection::Column,
-            padding: UiRect::axes(px(10), px(8)),
-            row_gap: px(4),
+            padding: UiRect::all(px(14)),
+            row_gap: px(10),
             ..default()
         },
         children![
             (
-                Field::Factor,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(22.0),
+                Node {
+                    width: percent(100),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(10),
                     ..default()
                 },
-                TextColor(theme::ACCENT_HOVER),
+                children![
+                    counter(Field::Credits, "CREDITS"),
+                    counter(Field::Factor, "POINTS"),
+                ],
             ),
-            (
-                Text::new("POINTS AWARDED"),
-                TextFont {
-                    font_size: FontSize::Px(8.5),
-                    ..default()
-                },
-                TextColor(theme::MUTED),
-            ),
-            theme::divider(),
-            account_row("TRANQUILIZER", AccountRow::Tranquilizer),
-            account_row("CAMOUFLAGE", AccountRow::Camouflage),
-            account_row("COVER SCENT", AccountRow::CoverScent),
-            account_row("DOUBLE AMMO", AccountRow::DoubleAmmo),
-            account_row("OBSERVER", AccountRow::Observer),
             theme::spacer(),
             (
-                Text::new("A head hit doubles the points."),
+                Text::new("A licence is bought on the row that needs one."),
                 TextFont {
-                    font_size: FontSize::Px(9.0),
+                    font_size: FontSize::Px(9.5),
                     ..default()
                 },
-                TextColor(theme::MUTED),
+                TextColor(Color::srgba(0.69, 0.69, 0.51, 0.75)),
             ),
         ],
     )
 }
 
-fn account_row(label: &'static str, row: AccountRow) -> impl Bundle {
+/// One of the account's counters: a label over a sunken number.
+fn counter(field: Field, label: &'static str) -> impl Bundle {
     (
         Node {
-            width: percent(100),
-            justify_content: JustifyContent::SpaceBetween,
-            column_gap: px(6),
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(4),
             ..default()
         },
         children![
             (
                 Text::new(label),
                 TextFont {
-                    font_size: FontSize::Px(9.5),
+                    font_size: FontSize::Px(9.0),
                     ..default()
                 },
-                TextColor(theme::MUTED),
+                TextColor(DIM),
+                LetterSpacing::Px(1.2),
             ),
             (
-                row,
-                Text::new("off"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
+                Node {
+                    width: percent(100),
+                    height: px(48),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(px(2)),
                     ..default()
                 },
-                TextColor(theme::MUTED),
+                BackgroundColor(Color::srgb(0.22, 0.23, 0.14)),
+                BorderColor::all(DARK),
+                children![(
+                    field,
+                    Text::new(""),
+                    TextFont {
+                        font: FontSource::serif(),
+                        font_size: FontSize::Px(24.0),
+                        ..default()
+                    },
+                    TextColor(INK),
+                )],
             ),
         ],
     )
@@ -386,7 +482,7 @@ fn info_body() -> impl Bundle {
         Node {
             flex_grow: 1.0,
             flex_direction: FlexDirection::Column,
-            padding: UiRect::axes(px(14), px(10)),
+            padding: UiRect::axes(px(15), px(11)),
             row_gap: px(4),
             overflow: Overflow::clip(),
             ..default()
@@ -396,64 +492,80 @@ fn info_body() -> impl Bundle {
                 Field::ItemName,
                 Text::new(""),
                 TextFont {
-                    font_size: FontSize::Px(22.0),
+                    font: FontSource::serif(),
+                    font_size: FontSize::Px(23.0),
                     ..default()
                 },
-                TextColor(theme::ACCENT_HOVER),
+                TextColor(INK),
+                LetterSpacing::Px(0.4),
             ),
             (
                 Field::ItemMeta,
                 Text::new(""),
                 TextFont {
-                    font_size: FontSize::Px(11.0),
+                    font_size: FontSize::Px(10.0),
                     ..default()
                 },
-                TextColor(theme::ACCENT),
+                TextColor(DIM),
             ),
-            theme::divider(),
+            rule(),
             (
                 Field::ItemBlurb,
                 Text::new(""),
                 TextFont {
-                    font_size: FontSize::Px(12.0),
+                    font: FontSource::serif(),
+                    font_size: FontSize::Px(12.5),
                     ..default()
                 },
-                TextColor(theme::MUTED),
+                TextColor(Color::srgba(0.89, 0.88, 0.70, 0.82)),
                 Node {
-                    max_width: px(720),
+                    max_width: px(760),
                     ..default()
                 },
             ),
             theme::spacer(),
-            theme::divider(),
-            // The console's note on the chosen hunting time (`DAY1..3.NFO`).
             (
                 Field::TimeNote,
                 Text::new(""),
                 TextFont {
-                    font_size: FontSize::Px(10.0),
+                    font_size: FontSize::Px(9.5),
                     ..default()
                 },
-                TextColor(Color::srgba(0.91, 0.86, 0.74, 0.55)),
+                TextColor(Color::srgba(0.69, 0.69, 0.51, 0.70)),
             ),
         ],
     )
 }
 
-/// The console's switch strip: Dawn / Day / Night at the left, the two hunting
-/// modes at the right.
+/// A rule drawn into the plate rather than painted on it.
+fn rule() -> impl Bundle {
+    (
+        Node {
+            width: percent(100),
+            height: px(1),
+            margin: UiRect::vertical(px(4)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.20, 0.21, 0.13, 0.85)),
+    )
+}
+
+/// The strip between the bays and the lists: the hunt's time at the left, the
+/// two hunting modes at the right, as the console's own bar.
 fn switches() -> impl Bundle {
     (
         Node {
             width: percent(100),
-            height: px(30),
+            height: px(34),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: px(6),
+            border: UiRect::vertical(px(2)),
+            padding: UiRect::horizontal(px(12)),
             ..default()
         },
+        BackgroundColor(PLATE),
+        BorderColor::all(DARK),
         children![
-            theme::kicker("HUNT TIME"),
             tag("DAWN", ToggleKind::Time(0)),
             tag("DAY", ToggleKind::Time(1)),
             tag("NIGHT", ToggleKind::Time(2)),
@@ -464,32 +576,35 @@ fn switches() -> impl Bundle {
     )
 }
 
-/// One switch of the strip: a bordered tag, lit while it is on.
+/// One switch of the strip: a raised plate cut into the bar, its legend carved
+/// on it, lit and lifted while it is on.
 fn tag(label: &'static str, kind: ToggleKind) -> impl Bundle {
     (
         Button,
         Hovered::default(),
         Toggle(kind),
         Node {
-            height: percent(100),
-            min_width: px(86),
-            padding: UiRect::horizontal(px(10)),
+            height: px(28),
+            margin: UiRect::vertical(px(3)),
+            padding: UiRect::horizontal(px(15)),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(2)),
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(px(3)),
             ..default()
         },
-        BackgroundColor(Color::NONE),
-        BorderColor::all(theme::LINE),
+        BackgroundColor(WELL),
+        BorderColor::all(DARK),
         children![(
             TagLabel,
             Text::new(label),
             TextFont {
-                font_size: FontSize::Px(11.0),
+                font: FontSource::serif(),
+                font_size: FontSize::Px(11.5),
                 ..default()
             },
-            TextColor(theme::MUTED),
+            TextColor(DIM),
+            LetterSpacing::Px(1.0),
         )],
         observe(
             move |_: On<Activate>,
@@ -507,29 +622,30 @@ fn tag(label: &'static str, kind: ToggleKind) -> impl Bundle {
     )
 }
 
-/// The four choice columns, side by side as the console paints them.
-fn columns() -> impl Bundle {
+/// The console's four selection panels, side by side.
+fn columns(assets: &AssetServer) -> impl Bundle {
     (
         Node {
             width: percent(100),
-            flex_grow: 1.5,
+            flex_grow: 1.0,
             flex_basis: px(0),
             flex_direction: FlexDirection::Row,
-            column_gap: px(10),
-            min_height: px(150),
+            column_gap: px(8),
+            min_height: px(0),
+            overflow: Overflow::clip(),
             ..default()
         },
         children![
-            column(Column::Location, 1.1),
-            column(Column::Dinosaur, 1.0),
-            column(Column::Weapon, 0.95),
-            column(Column::Equipment, 1.0),
+            column(assets, Column::Location, 1.10),
+            column(assets, Column::Dinosaur, 1.04),
+            column(assets, Column::Weapon, 0.96),
+            column(assets, Column::Equipment, 0.98),
         ],
     )
 }
 
-/// A column: a heading plate over a list that scrolls under it.
-fn column(kind: Column, grow: f32) -> impl Bundle {
+/// A selection panel: a lettered bar, and the list scrolling under it.
+fn column(_assets: &AssetServer, kind: Column, grow: f32) -> impl Bundle {
     let rows = kind.rows();
     let count = rows.len();
     (
@@ -538,14 +654,17 @@ fn column(kind: Column, grow: f32) -> impl Bundle {
             flex_grow: grow,
             flex_basis: px(0),
             flex_direction: FlexDirection::Column,
-            border: UiRect::all(px(1)),
+            border: UiRect::all(px(3)),
+            border_radius: BorderRadius::all(px(3)),
+            min_height: px(0),
             overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(theme::PANEL),
-        BorderColor::all(theme::LINE),
+        BackgroundColor(WELL),
+        BorderColor::all(FRAME),
+        Pickable::default(),
         children![
-            plate(kind.heading()),
+            list_bar(kind, count),
             (
                 Node {
                     flex_grow: 1.0,
@@ -557,6 +676,7 @@ fn column(kind: Column, grow: f32) -> impl Bundle {
                     ScrollList {
                         offset: 0.0,
                         rows: count,
+                        kind,
                         ..default()
                     },
                     ScrollPosition::default(),
@@ -564,10 +684,19 @@ fn column(kind: Column, grow: f32) -> impl Bundle {
                         width: percent(100),
                         height: percent(100),
                         flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(px(2)),
+                        // The foot strip is drawn over the list's last 22 px,
+                        // so the list ends above it: its last row stays
+                        // reachable however long the column gets.
+                        padding: UiRect {
+                            left: px(2),
+                            right: px(11),
+                            top: px(LIST_TOP),
+                            bottom: px(LIST_BOTTOM),
+                        },
                         overflow: Overflow::scroll_y(),
                         ..default()
                     },
+                    BackgroundColor(Color::srgba(0.06, 0.07, 0.04, 0.35)),
                     Children::spawn((
                         SpawnIter(
                             rows.into_iter()
@@ -577,37 +706,125 @@ fn column(kind: Column, grow: f32) -> impl Bundle {
                     )),
                 )],
             ),
+            (
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(2),
+                    right: px(2),
+                    bottom: px(2),
+                    height: px(22),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.30, 0.31, 0.19)),
+                Pickable::IGNORE,
+            ),
         ],
     )
 }
 
-/// The mark that shows where a column is scrolled to. It is pinned to the
-/// column rather than the content, so `IgnoreScroll` keeps it in place.
+/// The head of a selection panel: a dial, the column's name, and its count.
+fn list_bar(kind: Column, count: usize) -> impl Bundle {
+    (
+        Node {
+            width: percent(100),
+            height: px(32),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::bottom(px(2)),
+            ..default()
+        },
+        BackgroundColor(PLATE),
+        BorderColor::all(DARK),
+        children![
+            knob(),
+            (
+                Text::new(kind.heading()),
+                TextFont {
+                    font: FontSource::serif(),
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                TextColor(INK),
+                LetterSpacing::Px(1.4),
+            ),
+            (
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(10),
+                    top: px(9),
+                    ..default()
+                },
+                children![(
+                    Text::new(count.to_string()),
+                    TextFont {
+                        font_size: FontSize::Px(9.5),
+                        ..default()
+                    },
+                    TextColor(DIM),
+                )],
+            ),
+        ],
+    )
+}
+
+/// The little dial the console sets into the corner of each list bar.
+fn knob() -> impl Bundle {
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(8),
+            top: px(7),
+            width: px(18),
+            height: px(18),
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(percent(50)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(FRAME),
+        BorderColor::all(DARK),
+        Pickable::IGNORE,
+        children![(
+            Node {
+                width: px(6),
+                height: px(6),
+                border_radius: BorderRadius::all(percent(50)),
+                ..default()
+            },
+            BackgroundColor(DARK),
+        )],
+    )
+}
+
+/// The slot the console cuts down the right of a list, and the marker in it.
 fn scroll_bar() -> impl Bundle {
     (
         IgnoreScroll(BVec2::TRUE),
         Node {
             position_type: PositionType::Absolute,
-            right: px(3),
-            top: px(3),
-            width: px(2),
-            height: percent(94),
+            right: px(4),
+            top: px(4),
+            width: px(4),
+            height: percent(92),
+            border_radius: BorderRadius::all(px(2)),
             ..default()
         },
-        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.05)),
+        BackgroundColor(Color::srgba(0.10, 0.11, 0.06, 0.75)),
         children![(
             ScrollBar,
             Node {
                 width: percent(100),
                 height: percent(30),
+                border_radius: BorderRadius::all(px(2)),
                 ..default()
             },
-            BackgroundColor(theme::LINE),
+            BackgroundColor(Color::srgba(0.85, 0.84, 0.62, 0.45)),
         )],
     )
 }
 
-/// A row of a column: the label, and the cost the console prints beside it.
+/// A row of a list: the name, and the cost the console prints beside it.
 fn choice(
     kind: Column,
     index: usize,
@@ -615,29 +832,49 @@ fn choice(
     note: Option<&'static str>,
 ) -> impl Bundle {
     (
-        Button,
-        Hovered::default(),
         Choice { kind, index },
+        Pickable::default(),
+        observe(
+            move |_: On<PointerClick>,
+                  mut selection: ResMut<HuntSelection>,
+                  mut focus: ResMut<Focus>,
+                  mut profile: ResMut<Profile>,
+                  mut commands: Commands,
+                  assets: Res<AssetServer>| {
+                choose(
+                    kind,
+                    index,
+                    &mut selection,
+                    &mut focus,
+                    &mut profile,
+                    &mut commands,
+                    &assets,
+                );
+            },
+        ),
         Node {
             width: percent(100),
             height: px(ROW),
             flex_shrink: 0.0,
             justify_content: JustifyContent::SpaceBetween,
             align_items: AlignItems::Center,
-            padding: UiRect::horizontal(px(7)),
+            padding: UiRect::horizontal(px(8)),
             column_gap: px(6),
+            border: UiRect::left(px(2)),
             ..default()
         },
         BackgroundColor(Color::NONE),
+        BorderColor::all(Color::NONE),
         children![
             (
                 RowLabel,
                 Text::new(label),
                 TextFont {
-                    font_size: FontSize::Px(11.5),
+                    font: FontSource::serif(),
+                    font_size: FontSize::Px(12.5),
                     ..default()
                 },
-                TextColor(theme::TEXT),
+                TextColor(INK),
             ),
             (
                 RowNote,
@@ -646,96 +883,203 @@ fn choice(
                     font_size: FontSize::Px(9.5),
                     ..default()
                 },
-                TextColor(theme::MUTED),
+                TextColor(DIM),
             ),
         ],
-        observe(
-            move |_: On<Activate>,
-                  mut selection: ResMut<HuntSelection>,
-                  mut focus: ResMut<Focus>,
-                  mut commands: Commands,
-                  assets: Res<AssetServer>| {
-                theme::play_click(&mut commands, &assets);
-                *focus = Focus { column: kind, row: index };
-                match kind {
-                    Column::Location => selection.area = index,
-                    Column::Dinosaur => selection.target = index,
-                    Column::Weapon => selection.weapon = index,
-                    Column::Equipment => {
-                        let on = !selection.equipped(index);
-                        selection.equipment[index] = on;
-                    }
-                }
-            },
-        ),
     )
 }
 
-/// A footer plate, cut down from the console's full-size carved bar so the
-/// 4:3 art fits a 16:9 screen's foot.
-fn small_plate(assets: &AssetServer, label: &'static str, colour: Color) -> impl Bundle {
+/// One of the console's two foot plates.
+fn foot_plate(label: &'static str, filled: bool) -> impl Bundle {
     (
-        theme::art_button(
-            assets,
-            "ui/buttons/plate.png",
-            "ui/buttons/plate_on.png",
-            Node {
-                width: px(196),
-                height: px(49),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                padding: UiRect::left(px(31)),
-                ..default()
-            },
-        ),
+        Button,
+        Hovered::default(),
+        PlateButton { filled },
+        Node {
+            width: px(196),
+            height: px(34),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(px(3)),
+            ..default()
+        },
+        BackgroundColor(FRAME),
+        BorderColor::all(DARK),
         children![(
             Text::new(label),
             TextFont {
-                font_size: FontSize::Px(17.0),
+                font: FontSource::serif(),
+                font_size: FontSize::Px(16.0),
                 ..default()
             },
-            TextColor(colour),
+            TextColor(INK),
+            LetterSpacing::Px(1.6),
         )],
     )
 }
 
+/// A foot button that remembers whether it is the filled one.
+#[derive(Component, Clone, Copy)]
+pub struct PlateButton {
+    pub filled: bool,
+}
+
+/// Raises a foot plate under the pointer, as the console's own buttons lift.
+pub fn paint_buttons(
+    mut buttons: Query<(&PlateButton, &Hovered, &mut BackgroundColor, &mut BorderColor)>,
+) {
+    for (button, hovered, mut background, mut border) in &mut buttons {
+        let hot = hovered.get();
+        background.0 = if hot {
+            if button.filled {
+                Color::srgb(0.68, 0.68, 0.45)
+            } else {
+                Color::srgb(0.60, 0.60, 0.40)
+            }
+        } else {
+            FRAME
+        };
+        border.set_all(if hot { INK } else { DARK });
+    }
+}
+
 /// The plates along the bottom: back to the title, and into the hunt.
-fn footer(assets: &AssetServer) -> impl Bundle {
+fn footer() -> impl Bundle {
     (
         Node {
             width: percent(100),
+            height: px(50),
             justify_content: JustifyContent::SpaceBetween,
             align_items: AlignItems::Center,
+            // The frame's bolts are 30 px across in the corners; the plates
+            // sit clear of them rather than under them.
+            padding: UiRect::horizontal(px(40)),
             ..default()
         },
         children![
             (
-                small_plate(assets, "BACK", theme::TEXT),
+                foot_plate("«   BACK", false),
                 observe(|_: On<Activate>, mut next: ResMut<NextState<Screen>>| {
                     next.set(Screen::MainMenu);
                 }),
             ),
             (
-                Field::Summary,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(11.5),
+                Node {
+                    flex_grow: 1.0,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
                     ..default()
                 },
-                TextColor(theme::MUTED),
+                children![(
+                    Field::Summary,
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(10.5),
+                        ..default()
+                    },
+                    TextColor(Color::srgba(0.69, 0.69, 0.51, 0.85)),
+                )],
             ),
             (
-                small_plate(assets, "HUNT", theme::ACCENT_HOVER),
-                observe(|_: On<Activate>, mut next: ResMut<NextState<Screen>>| {
-                    next.set(Screen::Hunt);
-                }),
+                foot_plate("HUNT   »", true),
+                observe(
+                    |_: On<Activate>,
+                     mut next: ResMut<NextState<Screen>>,
+                     mut profile: ResMut<Profile>| {
+                        profile.hunts += 1;
+                        profile.save();
+                        // The reel runs first; the hunt opens when it is done.
+                        next.set(Screen::Loading);
+                    },
+                ),
             ),
         ],
     )
 }
 
+/// Picks a row: what a click on any row of any column does.
+fn choose(
+    kind: Column,
+    index: usize,
+    selection: &mut HuntSelection,
+    focus: &mut Focus,
+    profile: &mut Profile,
+    commands: &mut Commands,
+    assets: &AssetServer,
+) {
+    theme::play_click(commands, assets);
+    *focus = Focus { column: kind, row: index };
+    // A locked row buys its licence on the click that would have chosen it,
+    // which is how the phones' shop worked; the account panel shows what is
+    // left afterwards.
+    let licensed = match licence(kind, index) {
+        Some(licence) => profile.holds(licence) || profile.buy(licence),
+        None => true,
+    };
+    if !licensed {
+        return;
+    }
+    match kind {
+        Column::Location => {
+            selection.area = index;
+            // An Ice Age animal is off a Jurassic island's list; anything
+            // else stays chosen whatever the island's grade or game.
+            let area = selection.area();
+            if !area.allows_quarry(selection.target) {
+                selection.target = (0..content::HUNTABLE)
+                    .find(|&species| area.allows_quarry(species))
+                    .unwrap_or(selection.target);
+            }
+        }
+        Column::Dinosaur => {
+            if selection.area().allows_quarry(index) {
+                selection.target = index;
+            }
+        }
+        // The weapons column is a list a hunter can tick several of: the row
+        // ticked last is the one that comes up first.
+        Column::Weapon => selection.pack(index),
+        Column::Equipment => {
+            let on = !selection.equipped(index);
+            selection.equipment[index] = on;
+        }
+    }
+}
+
+/// The row under the pointer, worked out from the cursor's own position.
+///
+/// The lists answer to the pointer through the column they sit in rather than
+/// through a widget per row: one hit test for the whole column, so a click
+/// cannot be lost between a row and the panel behind it.
+#[derive(Resource, Default)]
+pub struct Hover {
+    pub column: Option<Column>,
+    pub row: Option<usize>,
+}
+
+pub fn track_hover(
+    window: Query<&Window>,
+    mut hover: ResMut<Hover>,
+    rows: Query<(&Choice, &ComputedNode, &UiGlobalTransform)>,
+) {
+    let cursor = window.single().ok().and_then(|window| window.cursor_position());
+    let mut found = Hover::default();
+    if let Some(cursor) = cursor {
+        for (choice, computed, transform) in &rows {
+            // Hidden rows (a column scrolled off screen) are clipped away, so
+            // only the ones actually inside their window can be under it.
+            if computed.contains_point(*transform, cursor) {
+                found.column = Some(choice.kind);
+                found.row = Some(choice.index);
+            }
+        }
+    }
+    *hover = found;
+}
+
 /// A row of a selection column.
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub struct Choice {
     kind: Column,
     index: usize,
@@ -769,21 +1113,13 @@ pub enum ToggleKind {
     Observer,
 }
 
-/// A line of the account panel.
-#[derive(Component, Clone, Copy)]
-pub enum AccountRow {
-    Tranquilizer,
-    Camouflage,
-    CoverScent,
-    DoubleAmmo,
-    Observer,
-}
-
 /// A column's scroll state; `offset` is in pixels from the top of its content.
 #[derive(Component, Default)]
 pub struct ScrollList {
     pub offset: f32,
     rows: usize,
+    /// Which column this list belongs to, so the wheel can find it.
+    kind: Column,
     /// The last bar size and position written, so a still column does not
     /// relayout the UI every frame.
     bar: f32,
@@ -803,6 +1139,8 @@ pub enum Field {
     Summary,
     /// The points multiplier, big, in the account panel.
     Factor,
+    /// The account's credit balance.
+    Credits,
     /// The area and time, in the header.
     Banner,
     /// The chosen time's own note, at the foot of the dossier.
@@ -820,63 +1158,104 @@ pub struct PhotoFrame;
 pub fn paint_choices(
     selection: Res<HuntSelection>,
     focus: Res<Focus>,
-    mut rows: Query<(Entity, &Choice, &Hovered, &mut BackgroundColor)>,
+    profile: Res<Profile>,
+    hover: Res<Hover>,
+    mut rows: Query<(Entity, &Choice, &mut BackgroundColor, &mut BorderColor), Without<ColumnPanel>>,
     mut labels: Query<(&ChildOf, &mut TextColor), (With<RowLabel>, Without<RowNote>)>,
-    mut notes: Query<(&ChildOf, &mut TextColor), (With<RowNote>, Without<RowLabel>)>,
-    mut columns: Query<(&ColumnPanel, &mut BorderColor)>,
+    mut notes: Query<(&ChildOf, &mut Text, &mut TextColor), (With<RowNote>, Without<RowLabel>)>,
+    mut columns: Query<(&ColumnPanel, &mut BorderColor), Without<Choice>>,
 ) {
-    // Selected rows come out accented, hovered ones get a lighter wash, and the
-    // label follows its row so the list reads at a glance.
-    let mut lit: HashMap<Entity, (bool, bool)> = HashMap::new();
-    for (entity, choice, hovered, mut background) in &mut rows {
+    // Selected rows come out accented and carry a bar down their left edge;
+    // every other row keeps a faint stripe so the eye can follow a line across
+    // the list. A row the account does not hold yet stays dim under its price.
+    let mut lit: HashMap<Entity, (bool, bool, bool, Option<String>)> = HashMap::new();
+    for (entity, choice, mut background, mut border) in &mut rows {
         let selected = match choice.kind {
             Column::Location => choice.index == selection.area,
             Column::Dinosaur => choice.index == selection.target,
-            Column::Weapon => choice.index == selection.weapon,
+            Column::Weapon => selection.weapons[choice.index],
             Column::Equipment => selection.equipped(choice.index),
         };
-        let hovered = hovered.get();
-        background.0 = if selected {
-            Color::srgba(0.85, 0.66, 0.36, 0.26)
+        // Every packed weapon is lit; the one that comes up first reads brighter.
+        let first = choice.kind == Column::Weapon && choice.index == selection.primary();
+        let licence = licence(choice.kind, choice.index);
+        let off_island =
+            choice.kind == Column::Dinosaur && !selection.area().allows_quarry(choice.index);
+        let locked = off_island || licence.is_some_and(|licence| !profile.holds(licence));
+        let note = match (choice.kind, licence) {
+            (Column::Dinosaur, _) if off_island => Some("not on this island".to_string()),
+            (Column::Equipment, _) => Some(
+                content::EQUIPMENT[choice.index.min(content::EQUIPMENT.len() - 1)]
+                    .note
+                    .to_string(),
+            ),
+            (_, Some(licence)) if locked => Some(licence.cost_label()),
+            _ => None,
+        };
+        let hovered = hover.column == Some(choice.kind) && hover.row == Some(choice.index);
+        let stripe = choice.index % 2 == 1;
+        background.0 = if locked {
+            Color::srgba(0.05, 0.06, 0.03, 0.30)
+        } else if first {
+            Color::srgba(0.90, 0.88, 0.62, 0.20)
+        } else if selected {
+            Color::srgba(0.90, 0.88, 0.62, 0.13)
         } else if hovered {
-            Color::srgba(0.91, 0.86, 0.74, 0.09)
+            Color::srgba(0.90, 0.88, 0.62, 0.09)
+        } else if stripe {
+            Color::srgba(0.0, 0.0, 0.0, 0.06)
         } else {
             Color::NONE
         };
-        lit.insert(entity, (selected, hovered));
+        border.set_all(if selected && !locked {
+            INK
+        } else if hovered && !locked {
+            Color::srgba(0.89, 0.88, 0.70, 0.45)
+        } else {
+            Color::NONE
+        });
+        lit.insert(entity, (selected, hovered, locked, note));
     }
 
     for (parent, mut colour) in &mut labels {
-        let (selected, hovered) = lit
+        let (selected, hovered, locked, _) = lit
             .get(&parent.parent())
-            .copied()
-            .unwrap_or((false, false));
-        colour.0 = if selected {
-            theme::ACCENT_HOVER
+            .cloned()
+            .unwrap_or((false, false, false, None));
+        colour.0 = if locked {
+            Color::srgba(0.69, 0.69, 0.51, 0.55)
+        } else if selected {
+            Color::srgb(0.98, 0.97, 0.82)
         } else if hovered {
-            theme::TEXT
+            INK
         } else {
-            Color::srgba(0.91, 0.86, 0.74, 0.82)
+            Color::srgba(0.89, 0.88, 0.70, 0.92)
         };
     }
 
-    for (parent, mut colour) in &mut notes {
-        let (selected, _) = lit
+    for (parent, mut text, mut colour) in &mut notes {
+        let (selected, _, locked, note) = lit
             .get(&parent.parent())
-            .copied()
-            .unwrap_or((false, false));
+            .cloned()
+            .unwrap_or((false, false, false, None));
+        let value = note.unwrap_or_default();
+        if text.0 != value {
+            text.0 = value;
+        }
         colour.0 = if selected {
-            theme::ACCENT
+            Color::srgb(0.96, 0.95, 0.78)
+        } else if locked {
+            Color::srgba(0.88, 0.87, 0.68, 0.70)
         } else {
-            theme::MUTED
+            Color::srgba(0.69, 0.69, 0.51, 0.90)
         };
     }
 
     for (panel, mut border) in &mut columns {
         border.set_all(if panel.0 == focus.column {
-            theme::ACCENT
+            INK
         } else {
-            theme::LINE
+            FRAME
         });
     }
 }
@@ -894,20 +1273,22 @@ pub fn paint_toggles(
             ToggleKind::Tranq => selection.tranq,
             ToggleKind::Observer => selection.observer,
         };
-        let hovered = hovered.get();
+        let         hovered = hovered.get();
+        // Each switch is a plate cut into the bar: lit and lifted while on,
+        // warmed a step under the pointer, and sunk in the well otherwise.
         background.0 = if on {
-            Color::srgba(0.85, 0.66, 0.36, 0.22)
+            FRAME
         } else if hovered {
-            Color::srgba(0.91, 0.86, 0.74, 0.07)
+            Color::srgb(0.36, 0.37, 0.24)
         } else {
-            Color::NONE
+            WELL
         };
         border.set_all(if on {
-            theme::ACCENT
+            INK
         } else if hovered {
-            theme::TEXT
+            Color::srgb(0.72, 0.72, 0.50)
         } else {
-            theme::LINE
+            DARK
         });
         lit.insert(entity, (on, hovered));
     }
@@ -918,19 +1299,22 @@ pub fn paint_toggles(
             .copied()
             .unwrap_or((false, false));
         colour.0 = if on {
-            theme::ACCENT_HOVER
+            INK
         } else if hovered {
-            theme::TEXT
+            Color::srgb(0.82, 0.82, 0.62)
         } else {
-            theme::MUTED
+            DIM
         };
     }
 }
 
-/// The wheel scrolls whichever column the pointer is over.
+/// The wheel scrolls whichever column the pointer is over. With the pointer
+/// anywhere else on the console it scrolls the focused column, so a long list
+/// can be wheeled through without having to find its slot first.
 pub fn scroll(
     mut wheel: MessageReader<MouseWheel>,
     window: Query<&Window>,
+    focus: Res<Focus>,
     mut lists: Query<(
         Entity,
         &mut ScrollList,
@@ -949,6 +1333,13 @@ pub fn scroll(
         }
     }
     let cursor = window.single().ok().and_then(|window| window.cursor_position());
+    let over = cursor.and_then(|cursor| {
+        lists
+            .iter()
+            .find(|(_, _, computed, transform, _)| computed.contains_point(**transform, cursor))
+            .map(|(_, list, _, _, _)| list.kind)
+    });
+    let target = over.unwrap_or(focus.column);
 
     for (entity, mut list, computed, transform, mut position) in &mut lists {
         let scale = computed.inverse_scale_factor;
@@ -958,11 +1349,21 @@ pub fn scroll(
         let content = (computed.content_size.y * scale).max(list.rows as f32 * ROW + 4.0);
         let max = (content - size.y).max(0.0);
 
-        if turned && max > 0.5 {
-            if let Some(cursor) = cursor {
-                if computed.contains_point(*transform, cursor) {
-                    list.offset = (list.offset - notches * NOTCH).clamp(0.0, max);
-                }
+        let _ = transform;
+        if turned && max > 0.5 && list.kind == target {
+            list.offset = (list.offset - notches * NOTCH).clamp(0.0, max);
+        }
+        // A row the console has just focused has to be on screen: a bay holds
+        // more than it can show — thirty-five dinosaurs in a window of a dozen
+        // — and the focus can move without the wheel or a click on the row, as
+        // the setup scenario does when it is pointed at a species.
+        if focus.is_changed() && list.kind == focus.column {
+            let top = LIST_TOP + focus.row as f32 * ROW;
+            let bottom = top + ROW;
+            if top < list.offset {
+                list.offset = top;
+            } else if bottom > list.offset + size.y - LIST_BOTTOM {
+                list.offset = bottom - (size.y - LIST_BOTTOM);
             }
         }
         list.offset = list.offset.clamp(0.0, max);
@@ -985,7 +1386,11 @@ pub fn scroll(
                 }
                 node.height = percent(ratio * 100.0);
                 node.top = percent(travel);
-                colour.0 = if max > 0.5 { theme::LINE } else { Color::NONE };
+                colour.0 = if max > 0.5 {
+                    Color::srgba(0.85, 0.84, 0.62, 0.45)
+                } else {
+                    Color::NONE
+                };
             }
         }
     }
@@ -995,10 +1400,10 @@ pub fn scroll(
 pub fn refresh(
     selection: Res<HuntSelection>,
     focus: Res<Focus>,
+    profile: Res<Profile>,
     assets: Res<AssetServer>,
-    mut fields: Query<(&Field, &mut Text), Without<AccountRow>>,
-    mut account: Query<(&AccountRow, &mut Text, &mut TextColor), Without<Field>>,
-    mut photos: Query<(&mut ImageNode, &mut Node), With<Photo>>,
+    mut fields: Query<(&Field, &mut Text)>,
+    mut photos: Query<(&mut ImageNode, &mut Node, &mut Visibility), With<Photo>>,
     mut frames: Query<&mut Node, (With<PhotoFrame>, Without<Photo>)>,
     mut last: Local<Option<Key>>,
 ) {
@@ -1008,10 +1413,14 @@ pub fn refresh(
         area: selection.area,
         target: selection.target,
         weapon: selection.weapon,
+        weapons: selection.weapons,
         time: selection.time,
         tranq: selection.tranq,
         observer: selection.observer,
         equipment: selection.equipment,
+        credits: profile.credits,
+        areas: profile.areas,
+        weapons_held: profile.weapons,
     };
     if *last == Some(key) {
         return;
@@ -1031,7 +1440,7 @@ pub fn refresh(
                 None => area.origin.to_string(),
             },
             area.blurb.to_string(),
-            format!("ui/levels/{}.png", selection.area),
+            Some(format!("ui/levels/{}.png", selection.area)),
             1.0,
         ),
         Column::Dinosaur => (
@@ -1054,14 +1463,14 @@ pub fn refresh(
                 ),
             },
             target.blurb.to_string(),
-            format!("ui/dino/{}.png", selection.target),
+            Some(format!("ui/dino/{}.png", selection.target)),
             PORTRAIT,
         ),
         Column::Weapon => (
             weapon.name.to_string(),
             format!("{}  |  {}", weapon.origin, weapon.ammo_label()),
             weapon.blurb.to_string(),
-            format!("ui/weapon/{}.png", selection.weapon),
+            Some(format!("ui/weapon/{}.png", selection.primary())),
             PORTRAIT,
         ),
         Column::Equipment => {
@@ -1078,10 +1487,24 @@ pub fn refresh(
                     }
                 ),
                 equipment.blurb.to_string(),
-                format!("ui/equip/{}.png", focus.row.min(content::EQUIPMENT.len() - 1)),
+                Some(format!(
+                    "ui/equip/{}.png",
+                    focus.row.min(content::EQUIPMENT.len() - 1)
+                )),
                 PORTRAIT,
             )
         }
+    };
+
+    // A licence the account does not hold yet says what it costs; the row it
+    // sits on is where it is bought.
+    let meta = match licence(focus.column, focus.row) {
+        Some(licence) if !profile.holds(licence) => format!(
+            "{meta}
+LICENCE NOT HELD  |  {}  |  click to buy",
+            licence.cost_label()
+        ),
+        _ => meta,
     };
 
     let packed = content::EQUIPMENT
@@ -1089,11 +1512,17 @@ pub fn refresh(
         .enumerate()
         .filter(|(index, _)| selection.equipped(*index))
         .count();
+    let loadout = selection
+        .carried()
+        .iter()
+        .map(|&index| crate::game::armoury::weapon(index).name)
+        .collect::<Vec<_>>()
+        .join(" + ");
     let summary = format!(
         "{}   |   {}   |   {}   |   {}{}{}",
         area.name,
         target.name,
-        weapon.name,
+        loadout,
         time.name,
         if packed > 0 {
             format!("  |  {packed} accessor{}", if packed == 1 { "y" } else { "ies" })
@@ -1116,37 +1545,28 @@ pub fn refresh(
                     format!("x{:.2}", selection.score_factor())
                 }
             }
+            Field::Credits => format!("{}", profile.credits),
             Field::Banner => format!("{}  |  {}  |  {}", area.name, time.name, target.name),
-            Field::TimeNote => format!("{}  |  {}", time.name, time.blurb),
+            Field::TimeNote => {
+                if selection.observer {
+                    format!("{}  |  {}", time.name, content::OBSERVER.note)
+                } else {
+                    format!("{}  |  {}", time.name, time.blurb)
+                }
+            }
         };
     }
 
-    for (row, mut text, mut colour) in &mut account {
-        let (on, note) = match row {
-            AccountRow::Tranquilizer => (selection.tranq, content::TRANQUILIZER.note),
-            AccountRow::Camouflage => (
-                selection.equipped(content::CAMOUFLAGE),
-                content::EQUIPMENT[content::CAMOUFLAGE].note,
-            ),
-            AccountRow::CoverScent => (
-                selection.equipped(content::COVER_SCENT),
-                content::EQUIPMENT[content::COVER_SCENT].note,
-            ),
-            AccountRow::DoubleAmmo => (
-                selection.equipped(content::DOUBLE_AMMO),
-                content::EQUIPMENT[content::DOUBLE_AMMO].note,
-            ),
-            AccountRow::Observer => (selection.observer, content::OBSERVER.note),
-        };
-        let value = if on { note } else { "off" };
-        if text.0 != value {
-            text.0 = value.to_string();
+    for (mut image, mut node, mut visibility) in &mut photos {
+        // A gun with no painting of its own leaves the frame empty rather
+        // than showing the picture of a gun it is not.
+        match &picture {
+            Some(path) => {
+                image.image = assets.load(path.clone());
+                *visibility = Visibility::Inherited;
+            }
+            None => *visibility = Visibility::Hidden,
         }
-        colour.0 = if on { theme::ACCENT } else { theme::MUTED };
-    }
-
-    for (mut image, mut node) in &mut photos {
-        image.image = assets.load(picture.clone());
         node.aspect_ratio = Some(ratio);
     }
     for mut frame in &mut frames {
@@ -1162,8 +1582,12 @@ pub struct Key {
     area: usize,
     target: usize,
     weapon: usize,
+    weapons: [bool; crate::game::armoury::MAX_WEAPONS],
     time: usize,
     tranq: bool,
     observer: bool,
-    equipment: [bool; 3],
+    equipment: [bool; content::EQUIPMENT.len()],
+    credits: u32,
+    areas: [bool; content::AREAS.len()],
+    weapons_held: [bool; crate::game::armoury::MAX_WEAPONS],
 }

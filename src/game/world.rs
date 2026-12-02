@@ -1,14 +1,7 @@
 use bevy::asset::RenderAssetUsages;
-use bevy::core_pipeline::Skybox;
-use bevy::image::{
-    ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor,
-};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
-};
 
 use bevy::audio::AudioSource;
 
@@ -16,11 +9,12 @@ use crate::game::ambience;
 use crate::game::animals;
 use crate::game::atmosphere::{self, Atmosphere};
 use crate::game::climate::Climate;
+use crate::game::dino;
 use crate::game::minimap;
 use crate::game::player::Player;
 use crate::game::rsc::{self, Scenery};
 use crate::game::terrain::{self, ActiveTerrain, AreaMap, CELL_SIZE, MapKind};
-use crate::game::terrain_material::{TerrainExtension, TerrainMaterial, TerrainParams};
+use crate::game::terrain_material::{TerrainExtension, TerrainMaterial, TerrainParams, TerrainSurface};
 use crate::game::water::{self, WaterMaterial};
 use crate::game::{HuntSession, HuntWorld, OptionsMenu, Pause};
 use crate::states::HuntSelection;
@@ -61,19 +55,45 @@ pub fn setup(
 ) {
     *calls = crate::game::calls::Calls::default();
     session.health = crate::game::MAX_HEALTH;
+    session.death_time = 0.0;
+    session.death_from = Vec3::ZERO;
+    session.killer_species = None;
     // Equipment and the hunt's own rules, as the console applies them: a double
-    // load doubles every weapon's clip, and Observer Mode issues no weapon at
-    // all (`OBSERVE.NFO`).
-    let mut ammo = selection.weapon().ammo.unwrap_or(6);
-    if selection.equipped(crate::content::DOUBLE_AMMO) {
-        ammo *= 2;
+    // load doubles every packed weapon's clip (`DOUBLE.NFO`), and Observer Mode
+    // issues no weapon at all. Each weapon keeps its own clip, so the hunter can
+    // put one down and draw another with its rounds untouched.
+    let double = selection.equipped(crate::content::DOUBLE_AMMO);
+    session.loaded = [0; crate::game::armoury::MAX_WEAPONS];
+    for index in 0..crate::game::armoury::len() {
+        let rounds = crate::game::armoury::weapon(index).ammo.unwrap_or(6);
+        session.ammo[index] = match (selection.weapons[index], selection.observer) {
+            (true, false) if double => rounds * 2,
+            (true, false) => rounds,
+            _ => 0,
+        };
     }
-    session.ammo = if selection.observer { 0 } else { ammo };
+    session.weapon = selection.primary();
+    session.pending = None;
     session.score_factor = selection.score_factor();
     session.observer = selection.observer;
     session.tranq = selection.tranq;
+    // `resupply.NFO`: the drop is packed for the hunt and can be called once.
+    // Observer Mode issues no accessories at all (`OBSERVE.NFO`).
+    session.supply =
+        selection.equipped(crate::content::SUPPLY_DROP) && !selection.observer;
+    session.supply_used = false;
     session.cooldown = 0.0;
     session.shots = 0;
+
+    session.footfalls = 0;
+    session.splash_steps = 0;
+    session.smoke_puffs = 0;
+    session.ship_acknowledged = 0;
+    session.ship_magnet = 0;
+    session.ship_jets = 0;
+    session.remote_present = false;
+    session.remote_corpse = false;
+    session.thunders = 0;
     session.weapon_state = crate::game::weapon::HOLSTERED;
     session.weapon_time = 0.0;
     session.wind_angle = (selection.area as f32 * 47.0 + 137.0).to_radians();
@@ -158,7 +178,6 @@ pub fn teardown(
         *transform = Transform::from_xyz(0.0, 16.0, 28.0).looking_at(Vec3::ZERO, Vec3::Y);
         commands
             .entity(entity)
-            .remove::<Skybox>()
             .remove::<bevy::pbr::DistanceFog>();
     }
 }
@@ -184,9 +203,9 @@ fn setup_map(
             Scenery::empty()
         }
     };
-    let atmosphere = Atmosphere::from_sky(&scenery.sky);
-    // Each island keeps the sky its own cloud sheet gave it.
-    *climate = Climate::new(atmosphere.colour);
+    let atmosphere = Atmosphere::default();
+    // The sky is the port's own: it follows the clock, not a per-island sheet.
+    *climate = Climate::for_map(map.kind);
 
     spawn_area(commands, meshes, materials, images, terrain_materials, map, &atmosphere);
     water::spawn(
@@ -202,7 +221,7 @@ fn setup_map(
     // The procedural dome in `sky` draws the sky now: it has the sheet's
     // palette baked in, but the original cubemap's flat clouds are replaced by
     // the raymarched layer.
-    aim_camera(commands, images, camera, eye, eye + forward, &[], &atmosphere);
+    aim_camera(commands, camera, eye, eye + forward, &atmosphere);
 
     spawn_scenery(
         commands,
@@ -240,6 +259,7 @@ fn setup_map(
         spawn,
         map.half() - 6.0,
         selection.target,
+        &selection.area().roster(),
         &height,
         &water,
     );
@@ -291,11 +311,16 @@ pub fn spawn_area(
                         c1: u32::from(map.kind == MapKind::Carnivores),
                         fog_top: atmosphere::MIST_TOP,
                         fog_strength: atmosphere::MIST_STRENGTH,
+                        snow: 0.0,
+                        pad: 0.0,
                     },
                     cell_colours: Some(images.add(cell_colours)),
                     fog_colour,
+                    snow_colour: Vec4::ZERO,
+                    cloud: Vec4::ZERO,
                 },
             });
+            commands.insert_resource(TerrainSurface(material.clone()));
             for mesh in chunks {
                 commands.spawn((
                     HuntWorld,
@@ -327,11 +352,9 @@ pub fn spawn_area(
 /// Places the camera and gives it the area's cloud cubemap, if it has one.
 pub fn aim_camera(
     commands: &mut Commands,
-    images: &mut Assets<Image>,
     camera: &mut Query<(Entity, &mut Transform), With<Player>>,
     position: Vec3,
     look_at: Vec3,
-    sky: &[u8],
     atmosphere: &Atmosphere,
 ) {
     let Ok((entity, mut transform)) = camera.single_mut() else {
@@ -340,13 +363,6 @@ pub fn aim_camera(
     transform.translation = position;
     transform.look_at(look_at, Vec3::Y);
     atmosphere.apply(commands, entity);
-    if !sky.is_empty() {
-        commands.entity(entity).insert(Skybox {
-            image: Some(images.add(cubemap_image(sky))),
-            brightness: 900.0,
-            ..default()
-        });
-    }
 }
 
 /// Merges the area's original scenery models into instanced meshes around
@@ -420,132 +436,11 @@ pub fn spawn_scenery(
     }
 }
 
-/// Builds a texture with a full mip chain. Without it, 128 px textures tiled
-/// once per 4 m cell shimmer badly at even short distances.
+/// Builds a sheet the way every model sheet is built: colour carried under the
+/// clear texels, and a full mip chain behind it. Without one, a sheet tiled
+/// once per 4 m cell shimmers badly at even short distances.
 fn textured_image(pixels: &[u8], width: u32, height: u32, repeat: bool) -> Image {
-    let mut levels: Vec<Vec<u8>> = vec![pixels.to_vec()];
-    let mut level_width = width as usize;
-    let mut level_height = height as usize;
-
-    while level_width > 1 || level_height > 1 {
-        let next_width = (level_width / 2).max(1);
-        let next_height = (level_height / 2).max(1);
-        let previous = levels.last().expect("mip level exists");
-        let mut next = Vec::with_capacity(next_width * next_height * 4);
-
-        for y in 0..next_height {
-            for x in 0..next_width {
-                let mut sum = [0u32; 4];
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let sx = (x * 2 + dx).min(level_width - 1);
-                        let sy = (y * 2 + dy).min(level_height - 1);
-                        let offset = (sy * level_width + sx) * 4;
-                        for channel in 0..4 {
-                            sum[channel] += previous[offset + channel] as u32;
-                        }
-                    }
-                }
-                for channel in sum {
-                    next.push((channel / 4) as u8);
-                }
-            }
-        }
-
-        levels.push(next);
-        level_width = next_width;
-        level_height = next_height;
-    }
-
-    let mip_level_count = levels.len() as u32;
-    let mut data = Vec::new();
-    for level in &levels {
-        data.extend_from_slice(level);
-    }
-
-    let mut image = Image::new_uninit(
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.texture_descriptor.mip_level_count = mip_level_count;
-    let address = if repeat {
-        ImageAddressMode::Repeat
-    } else {
-        ImageAddressMode::ClampToEdge
-    };
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: address,
-        address_mode_v: address,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..default()
-    });
-    image.data = Some(data);
-    image
-}
-
-/// Projects the original 256×256 cloud sheet onto a cubemap so the skybox
-/// renderer draws it without the pole pinching of a UV sphere.
-fn cubemap_image(pixels: &[u8]) -> Image {
-    const SIZE: usize = 256;
-    let mut data = Vec::with_capacity(6 * SIZE * SIZE * 4);
-    for face in 0..6 {
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let s = 2.0 * (x as f32 + 0.5) / SIZE as f32 - 1.0;
-                let t = 2.0 * (y as f32 + 0.5) / SIZE as f32 - 1.0;
-                let direction = match face {
-                    0 => Vec3::new(1.0, -t, -s),
-                    1 => Vec3::new(-1.0, -t, s),
-                    2 => Vec3::new(s, 1.0, t),
-                    3 => Vec3::new(s, -1.0, -t),
-                    4 => Vec3::new(s, -t, 1.0),
-                    _ => Vec3::new(-s, -t, -1.0),
-                }
-                .normalize();
-                let u = (0.5 + direction.x.atan2(direction.z) / std::f32::consts::TAU)
-                    .rem_euclid(1.0);
-                let v = direction.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
-                let sx = ((u * SIZE as f32) as usize).min(SIZE - 1);
-                let sy = ((v * SIZE as f32) as usize).min(SIZE - 1);
-                let offset = (sy * SIZE + sx) * 3;
-                data.extend_from_slice(&[
-                    pixels[offset],
-                    pixels[offset + 1],
-                    pixels[offset + 2],
-                    255,
-                ]);
-            }
-        }
-    }
-
-    let mut image = Image::new(
-        Extent3d {
-            width: SIZE as u32,
-            height: SIZE as u32,
-            depth_or_array_layers: 6,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.texture_view_descriptor = Some(TextureViewDescriptor {
-        dimension: Some(TextureViewDimension::Cube),
-        ..default()
-    });
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..default()
-    });
-    image
+    dino::textured_image(pixels, width, height, repeat)
 }
 
 fn setup_island(
@@ -557,7 +452,7 @@ fn setup_island(
     climate: &mut Climate,
     camera: &mut Query<(Entity, &mut Transform), With<Player>>,
 ) -> u32 {
-    *climate = Climate::new(Atmosphere::default().colour);
+    *climate = Climate::for_map(MapKind::Carnivores);
     let terrain = meshes.add(build_island());
     let terrain_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.24, 0.31, 0.17),
@@ -602,6 +497,7 @@ fn setup_island(
         Vec3::ZERO,
         WORLD_HALF - 8.0,
         selection.target,
+        &selection.area().roster(),
         &height,
         &water,
     )

@@ -4,7 +4,8 @@
 //! `TROPHY.RSC` are an area like any other, `PlaceHunter` drops the hunter on
 //! cell (76, 70), and `PlaceTrophy` stands one record on each of the map's
 //! landing cells, a band of six facing each wall. Looking at one brings up
-//! `MENU/TROPHY.TGA` in the bottom-right corner with that animal's record, `R`
+//! the score card's own plaque in the bottom-right corner with that animal's
+//! record, `R`
 //! takes it off the wall (`RemoveCurrentTrophy`), and the room is saved to
 //! `trophy01.sav` on the way out.
 //!
@@ -15,7 +16,6 @@
 //! rest of the game.
 
 use bevy::prelude::*;
-use bevy::ui::widget::NodeImageMode;
 use bevy::ui_widgets::{Activate, observe};
 
 use crate::game::animals;
@@ -26,6 +26,7 @@ use crate::game::rsc;
 use crate::game::terrain::{self, AreaMap, MapKind};
 use crate::game::terrain_material::TerrainMaterial;
 use crate::game::trophies::TrophyRoom;
+use crate::game::sky::{self, SkyMaterial};
 use crate::game::trophy;
 use crate::game::world;
 use crate::game::HuntWorld;
@@ -41,9 +42,6 @@ const ROOM_SCENERY_RADIUS: f32 = 90.0;
 /// How far off the reticle a trophy has to be to be picked.
 const PICK_ANGLE: f32 = 0.26;
 const PICK_RANGE: f32 = 14.0;
-/// `TrophyPic` is 210 x 124 at 480 lines, drawn at `WinW - W - 16`.
-const PLATE_W: f32 = 315.0;
-const PLATE_H: f32 = 186.0;
 
 /// The lodge's mounting points: where each stored animal stands, and which way
 /// it faces.
@@ -73,6 +71,7 @@ pub fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
+    mut sky_materials: ResMut<Assets<SkyMaterial>>,
     assets: Res<AssetServer>,
     room: Res<TrophyRoom>,
     mut camera: Query<(Entity, &mut Transform), With<Player>>,
@@ -92,7 +91,7 @@ pub fn setup(
             rsc::Scenery::empty()
         }
     };
-    let atmosphere = Atmosphere::from_sky(&scenery.sky);
+    let atmosphere = Atmosphere::default();
 
     // `PlaceHunter`: cell (76, 70), feet on the floor.
     let spot = Vec3::new(
@@ -138,15 +137,15 @@ pub fn setup(
         &[(eye, 1.2)],
     );
     world::spawn_lights(&mut commands);
-    world::aim_camera(
-        &mut commands,
-        &mut images,
-        &mut camera,
-        eye,
-        aim,
-        &scenery.sky,
-        &atmosphere,
-    );
+    world::aim_camera(&mut commands, &mut camera, eye, aim, &atmosphere);
+    if let Ok((camera_entity, _)) = camera.single() {
+        sky::attach(
+            &mut commands,
+            &mut meshes,
+            &mut sky_materials,
+            camera_entity,
+        );
+    }
 
     info!(
         "trophy room: {} mounting point(s), {} record(s)",
@@ -242,7 +241,6 @@ pub fn select(
 /// `MENU/TROPHY.TGA` in the corner while a trophy is in front of the hunter.
 pub fn paint(
     mut commands: Commands,
-    assets: Res<AssetServer>,
     room: Res<TrophyRoom>,
     mut view: ResMut<RoomView>,
     plates: Query<Entity, With<RoomPlate>>,
@@ -269,29 +267,9 @@ pub fn paint(
             // `x0 = WinW - W - 16, y0 = WinH - H - 12`.
             right: px(24),
             bottom: px(18),
-            width: px(PLATE_W),
-            height: px(PLATE_H),
             ..default()
         },
-        ImageNode {
-            image: assets.load("ui/hud/trophy.png"),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        },
-        children![(
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(0),
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                padding: UiRect::axes(px(22), px(18)),
-                ..default()
-            },
-            children![trophy::rows_ui(&rows, 10.0, 17.0)],
-        )],
+        children![trophy::plaque(&rows)],
     ));
 }
 

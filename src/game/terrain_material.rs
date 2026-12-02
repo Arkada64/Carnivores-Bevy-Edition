@@ -26,6 +26,10 @@ pub struct TerrainParams {
     pub fog_top: f32,
     /// How thick the mist is at sea level, 0..1.
     pub fog_strength: f32,
+    /// How much snow lies on the ground, 0..1.
+    pub snow: f32,
+    /// Padding: the uniform is sized in 16-byte steps.
+    pub pad: f32,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -48,6 +52,15 @@ pub struct TerrainExtension {
     #[uniform(107)]
     #[reflect(ignore)]
     pub fog_colour: Vec4,
+    /// Linear colour of settled snow, for the Ice Age ground.
+    #[uniform(108)]
+    #[reflect(ignore)]
+    pub snow_colour: Vec4,
+    /// Cloud shadows: xy = metres the cloud field has drifted, z = how strongly
+    /// it darkens the ground, w spare.
+    #[uniform(109)]
+    #[reflect(ignore)]
+    pub cloud: Vec4,
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -57,3 +70,8 @@ impl MaterialExtension for TerrainExtension {
 }
 
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
+
+/// The live ground material, so the haze it fades into can follow the sky's own
+/// horizon instead of the colour the area spawned with.
+#[derive(Resource)]
+pub struct TerrainSurface(pub Handle<TerrainMaterial>);

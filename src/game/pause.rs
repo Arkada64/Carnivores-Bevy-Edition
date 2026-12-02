@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, observe};
 
+use crate::game::controller::Controller;
 use crate::game::{HuntWorld, OptionsMenu, Pause};
 use crate::states::{HuntSelection, Screen};
 use crate::ui::theme;
@@ -9,13 +10,16 @@ use crate::ui::theme;
 pub struct PauseOverlay;
 
 /// Escape drives both overlays so a single press can never do two things at once.
+/// Start does the same on a pad, and closes the pause screen it opened, so a
+/// controller is never stuck behind an overlay it cannot click.
 pub fn escape(
     keys: Res<ButtonInput<KeyCode>>,
+    controller: Res<Controller>,
     screen: Res<State<Screen>>,
     mut pause: ResMut<Pause>,
     mut options: ResMut<OptionsMenu>,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) {
+    if !keys.just_pressed(KeyCode::Escape) && !controller.pause {
         return;
     }
     if options.open {

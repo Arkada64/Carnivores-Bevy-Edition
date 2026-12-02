@@ -10,10 +10,15 @@ pub enum Screen {
     #[default]
     MainMenu,
     HuntSetup,
+    /// The dark screen with the running Tyrannosaurus, before a hunt opens.
+    Loading,
     Trophy,
     Credits,
+    Packs,
     Hunt,
     Failed,
+    /// The dev-only model turntable (`CARNY_MODELS`). Nothing links to it.
+    Models,
 }
 
 /// What the player currently has selected in the hunt configuration menu.
@@ -21,7 +26,12 @@ pub enum Screen {
 pub struct HuntSelection {
     pub area: usize,
     pub target: usize,
+    /// The packed weapon that comes out of the holster first.
     pub weapon: usize,
+    /// Every weapon packed for the hunt, by armoury index. The console's weapons
+    /// column is a list a hunter can tick several of, and the number keys draw
+    /// any of them once the hunt starts.
+    pub weapons: [bool; crate::game::armoury::MAX_WEAPONS],
     /// Index into [`content::HUNT_TIMES`].
     pub time: usize,
     /// The console's Tranquilizer switch.
@@ -29,20 +39,23 @@ pub struct HuntSelection {
     /// The console's Observer Mode switch.
     pub observer: bool,
     /// One switch per [`content::EQUIPMENT`] entry.
-    pub equipment: [bool; 3],
+    pub equipment: [bool; content::EQUIPMENT.len()],
 }
 
 impl Default for HuntSelection {
     fn default() -> Self {
+        let mut weapons = [false; crate::game::armoury::MAX_WEAPONS];
+        weapons[content::STARTER_WEAPON] = true;
         Self {
             area: 0,
             target: 0,
-            weapon: 0,
+            weapon: content::STARTER_WEAPON,
+            weapons,
             // The port has always opened its hunts in daylight.
             time: 1,
             tranq: false,
             observer: false,
-            equipment: [false; 3],
+            equipment: [false; content::EQUIPMENT.len()],
         }
     }
 }
@@ -57,7 +70,46 @@ impl HuntSelection {
     }
 
     pub fn weapon(&self) -> &'static content::Weapon {
-        &content::WEAPONS[self.weapon]
+        crate::game::armoury::weapon(self.primary())
+    }
+
+    /// The armoury index of the weapon that comes out first. Falls back to the
+    /// first packed weapon if the two have drifted apart.
+    pub fn primary(&self) -> usize {
+        let index = self.weapon.min(crate::game::armoury::len() - 1);
+        if self.weapons.get(index).copied().unwrap_or(false) {
+            index
+        } else {
+            self.carried().first().copied().unwrap_or(0)
+        }
+    }
+
+    /// The weapons packed for the hunt, in the armoury's own order.
+    pub fn carried(&self) -> Vec<usize> {
+        (0..crate::game::armoury::len())
+            .filter(|&index| self.weapons[index])
+            .collect()
+    }
+
+    /// Packs or drops a weapon. The row ticked last comes up first, and the
+    /// armoury never empties: the last weapon in it cannot be dropped.
+    pub fn pack(&mut self, index: usize) {
+        if index >= crate::game::armoury::len() {
+            return;
+        }
+        if !self.weapons[index] {
+            self.weapons[index] = true;
+            self.weapon = index;
+            return;
+        }
+        if self.carried().len() <= 1 {
+            self.weapon = index;
+            return;
+        }
+        self.weapons[index] = false;
+        if self.weapon == index {
+            self.weapon = self.carried().first().copied().unwrap_or(0);
+        }
     }
 
     /// The time of day the hunt opens at.
@@ -68,6 +120,22 @@ impl HuntSelection {
     /// Whether an accessory from [`content::EQUIPMENT`] is packed.
     pub fn equipped(&self, index: usize) -> bool {
         self.equipment.get(index).copied().unwrap_or(false)
+    }
+
+    /// Whether the radar is packed: the area map shows the hunted animals.
+    pub fn radar(&self) -> bool {
+        self.equipped(content::RADAR)
+    }
+
+    /// The three switch digits Carnivores 2's trophy save carries — camouflage,
+    /// cover scent and the double load, in that order. Radar and the supply drop
+    /// postdate the file, so they are not recorded in it.
+    pub fn saved_equipment(&self) -> [bool; 3] {
+        [
+            self.equipped(content::CAMOUFLAGE),
+            self.equipped(content::COVER_SCENT),
+            self.equipped(content::DOUBLE_AMMO),
+        ]
     }
 
     /// The hunt's point multiplier: the tranquilizer adds a quarter, every
